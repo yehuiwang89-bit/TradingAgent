@@ -1,0 +1,131 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+[assembly: System.Reflection.AssemblyProduct("TradingAgent")]
+[assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
+sealed class TradingAgent : Form {
+    readonly string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"TradingAgent");
+    readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Black };
+    Process server;
+    string keyFile, themeFile;
+    string saved = "";
+
+    [STAThread]
+    static void Main() {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        using (var mutex = new System.Threading.Mutex(false, @"Local\TradingAgent.Desktop.2")) {
+            bool acquired;
+            try { acquired = mutex.WaitOne(0); } catch (System.Threading.AbandonedMutexException) { acquired = true; }
+            if (!acquired) {
+                MessageBox.Show("TradingAgent 已打开，请从任务栏切换到看板。","TradingAgent");
+                return;
+            }
+            Application.Run(new TradingAgent());
+        }
+    }
+
+    TradingAgent() {
+        Text = "TradingAgent";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        StartPosition = FormStartPosition.CenterScreen;
+        MinimumSize = new Size(780,540);
+        var area = Screen.PrimaryScreen.WorkingArea;
+        Size = new Size(Math.Min(area.Width-36,1440),Math.Min(area.Height-44,960));
+        BackColor = Color.Black;
+        Controls.Add(view);
+        Shown += Start;
+        FormClosed += delegate { if (server != null) server.Dispose(); };
+    }
+
+    async void Start(object sender, EventArgs args) {
+        try {
+            Directory.CreateDirectory(folder);
+            keyFile = Path.Combine(folder,"deepseek.bin");
+            themeFile = Path.Combine(folder,"light");
+            if (File.Exists(keyFile)) {
+                try {
+                    saved = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(keyFile), null, DataProtectionScope.CurrentUser));
+                } catch (CryptographicException) {
+                    MessageBox.Show("无法解密之前的密钥，请在新建分析时重新填写。",Text);
+                }
+            }
+            var dir = Path.Combine(Application.StartupPath,"app");
+            var start = new ProcessStartInfo(Path.Combine(dir,"node.exe"),"main.mjs") {
+                WorkingDirectory=dir, UseShellExecute=false, CreateNoWindow=true,
+                RedirectStandardOutput=true, RedirectStandardInput=true
+            };
+            start.EnvironmentVariables.Remove("NODE_OPTIONS");
+            start.EnvironmentVariables.Remove("NODE_PATH");
+            start.EnvironmentVariables.Remove("DEEPSEEK_API_KEY");
+            start.EnvironmentVariables.Remove("TAURIC_API_KEY");
+            server = Process.Start(start);
+            var line = await server.StandardOutput.ReadLineAsync();
+            if (IsDisposed) return;
+            if (line == null || !Regex.IsMatch(line, @"^\d{1,5} [0-9a-f]{64}$"))
+                throw new IOException("本地服务启动失败，请检查安装文件。");
+            string origin = "http://127.0.0.1:" + line.Split(' ')[0] + "/";
+            string token = line.Split(' ')[1];
+            var env = await CoreWebView2Environment.CreateAsync(null,Path.Combine(folder,"WebView"));
+            await view.EnsureCoreWebView2Async(env);
+            var web = view.CoreWebView2;
+            web.Settings.IsPasswordAutosaveEnabled = false;
+            web.Settings.IsGeneralAutofillEnabled = false;
+            web.Settings.AreHostObjectsAllowed = false;
+            web.NavigationStarting += (s,e) => { e.Cancel = e.Uri != origin; };
+            web.NewWindowRequested += (s,e) => {
+                e.Handled = true;
+                Uri link;
+                if (e.IsUserInitiated && Uri.TryCreate(e.Uri,UriKind.Absolute,out link) && link.Scheme == "https") {
+                    try { Process.Start(new ProcessStartInfo(link.AbsoluteUri) {UseShellExecute=true}); }
+                    catch { MessageBox.Show("无法打开系统浏览器。",Text); }
+                }
+            };
+            web.AddWebResourceRequestedFilter(origin+"*",CoreWebView2WebResourceContext.All);
+            web.WebResourceRequested += (s,e) => {
+                var request = e.Request;
+                if (!request.Uri.StartsWith(origin,StringComparison.Ordinal)) return;
+                request.Headers.SetHeader("X-Desktop-Token",token);
+                if (request.Uri == origin+"api/tasks" && request.Method=="POST" &&
+                    request.Headers.Contains("X-Use-Saved-Key") && saved.Length > 0)
+                    request.Headers.SetHeader("X-Desktop-Key",saved);
+            };
+            web.WebMessageReceived += (s,e) => {
+                if (e.Source != origin) return;
+                string msg = e.TryGetWebMessageAsString();
+                try {
+                    if (msg == "reports") Process.Start("explorer.exe","\"" + Path.Combine(folder,"reports") + "\"");
+                    if (msg == "light") File.WriteAllText(themeFile,"");
+                    if (msg == "dark") File.Delete(themeFile);
+                    if (msg == "forget") {
+                        File.Delete(keyFile);
+                        saved = "";
+                    }
+                    if (Regex.IsMatch(msg,@"^save:sk-[a-zA-Z0-9_-]{12,200}\z")) {
+                        var bytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(msg.Substring(5)),null,DataProtectionScope.CurrentUser);
+                        File.WriteAllBytes(keyFile,bytes);
+                        saved = msg.Substring(5);
+                    }
+                } catch (Exception) { MessageBox.Show("本机操作失败，请检查文件权限后重试。",Text); }
+                if (msg=="ready" || msg=="forget" || msg.StartsWith("save:"))
+                    web.PostWebMessageAsString(saved.Length > 0 ? "saved":"empty");
+            };
+            await web.AddScriptToExecuteOnDocumentCreatedAsync("localStorage.theme='"+(File.Exists(themeFile)?"light":"dark")+"'");
+            web.Navigate(origin);
+        } catch (WebView2RuntimeNotFoundException) {
+            if (MessageBox.Show("请先安装 Microsoft Edge WebView2 运行时。打开微软下载页？",Text,MessageBoxButtons.YesNo)==DialogResult.Yes)
+                Process.Start("https://developer.microsoft.com/microsoft-edge/webview2/");
+            Close();
+        } catch (Exception e) {
+            if (!IsDisposed) { MessageBox.Show("启动失败，请重新打开或重新安装。\n"+e.Message,Text); Close(); }
+        }
+    }
+}

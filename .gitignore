@@ -1,0 +1,36 @@
+node_modules/
+dist/
+build/
+release/
+out/
+*.exe
+
+# Local credentials and settings
+.env
+.env.*
+*.local
+*.local.*
+config.json
+config.yaml
+config.yml
+settings.json
+secrets.*
+credentials.*
+*.key
+*.pem
+.npmrc
+.tauric/
+
+# Local reports, databases and sharing state
+reports/*
+!/reports/.gitkeep
+.cache/
+cache/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+分享链接.txt
+localhost-run.known_hosts

@@ -1,0 +1,157 @@
+import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
+import { readdir, readFile, lstat, unlink } from 'node:fs/promises';
+import { join, extname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import MarkdownIt from 'markdown-it';
+import { analysisTasks } from './analysis.mjs';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+const assets = new Set(['index.html', 'app.js', 'style.css', 'tesla.svg', 'nvidia.svg', 'spacex.svg', 'spcx.png', 'bull.svg', 'bear.svg', 'logo.svg']);
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png':'image/png' };
+const md = new MarkdownIt({ html: false }).disable(['link', 'image', 'autolink']);
+const validName = name => !/^[.]|[\\/:?\x00-\x1f]/.test(name) && /\.(md|markdown|json)$/i.test(name);
+const day = /^\d{4}-\d{2}-\d{2}$/;
+const validDate = d => typeof d === 'string' && day.test(d) && Number.isFinite(Date.parse(d))
+  && new Date(d).toISOString().slice(0,10) === d;
+const str = v => typeof v === 'string' ? v.trim() : '';
+
+async function readReport(dir, filename, full = false) {
+  if (!validName(filename)) return;
+  const path = join(dir, filename);
+  const stat = await lstat(path);
+  if (!stat.isFile()) return;
+  const json = /\.json$/i.test(filename);
+  const raw = json || full ? (await readFile(path, 'utf8')).replace(/^\uFEFF/, '') : '';
+  let data, invalid = false;
+  if (json) {
+    try { data = JSON.parse(raw); } catch { invalid = true; }
+  }
+  const stem = filename.slice(0, -extname(filename).length);
+  const date = stem.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  // Some TradingAgents logs wrap a single graph state under its trading date.
+  const keys = data && typeof data === 'object' ? Object.keys(data) : [];
+  const wrappedDate = keys.length === 1 && validDate(keys[0]) ? keys[0] : undefined;
+  const state = wrappedDate ? data[wrappedDate] : data;
+  const info = {
+    filename, format: json ? 'json' : 'md', invalid,
+    symbol: str(state?.symbol) || str(state?.company_of_interest) || str(state?.ticker)
+      || stem.replace(date || '', '').replace(/^[-_ ]+|[-_ ]+$/g, '') || stem,
+    date: [wrappedDate, state?.date, state?.trade_date, date].find(validDate) || stat.mtime.toISOString().slice(0,10),
+    name: str(state?.name), rating: str(state?.rating), demo: state?.demo === true,
+    createdAt: str(state?.createdAt),
+  };
+  if (!full) return info;
+  const markdown = json ? str(state?.answer) : raw;
+  return { ...info, content: json && !invalid ? data : raw, raw, html: markdown ? md.render(markdown) : undefined };
+}
+
+async function newAnalysis(req, send, tasks, visitor, guests, savedKey) {
+  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
+    return send(415, { error: '需要 application/json 请求' });
+  let body = '';
+  req.setEncoding('utf8');
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 2048) return send(413, { error: '请求过大' });
+  }
+  let job;
+  try { job = JSON.parse(body); } catch { return send(400, { error: '需要 JSON 参数' }); }
+  if (!/^[A-Z0-9][A-Z0-9.-]{0,14}$/i.test(str(job?.symbol)) ||
+      !validDate(job?.date))
+    return send(400, { error: '请填写有效的标的代码和分析日期' });
+  if (guests && !guests.allow(visitor))
+    return send(429,{error:'当前分析较多，请稍后再试。'});
+  tasks.start(job.symbol.trim().toUpperCase(), job.date, send, job.apiKey || savedKey);
+}
+
+export function dashboard(reportDir = join(root, 'reports'), options) {
+  const guests = options?.guests;
+  const localTasks = guests ? null : analysisTasks(reportDir, options);
+  return createServer(async (req, res) => {
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('X-Robots-Tag','noindex, nofollow');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    function send(status, body, type = 'application/json') {
+      res.writeHead(status, { 'Content-Type': type + '; charset=utf-8' });
+      res.end(type === 'application/json' ? JSON.stringify(body) : body);
+    }
+    const missing = () => send(404, { error: '文件不存在或不可访问' });
+    try {
+      const path = req.url.split('?')[0];
+      const host = req.headers.host;
+      if (options?.desktopToken && req.headers['x-desktop-token'] !== options.desktopToken)
+        return send(403, {error:'请从桌面打开 TradingAgent。'});
+      let dir = reportDir, tasks = localTasks, visitor;
+      if (guests) {
+        if (!guests.accept(req)) return send(403,{error:'仅允许分享链接的 HTTPS 同源请求'});
+        if (path.startsWith('/api/')) {
+          if (path === '/api/enter' && req.method === 'POST') return guests.enter(req,res,send);
+          visitor = guests.session(req);
+          if (!visitor) return send(401,{error:'请重新打开朋友发来的完整分享链接。'});
+          dir = visitor.dir;
+          tasks = visitor.tasks;
+        }
+      } else if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host) ||
+          (req.headers.origin && req.headers.origin !== 'http://' + host))
+        return send(403, {error:'仅支持本机同源请求'});
+      if (req.method === 'POST' && path === '/api/tasks')
+        return await newAnalysis(req, send, tasks, visitor, guests, options?.desktopToken ? req.headers['x-desktop-key'] : undefined);
+      if (req.method === 'DELETE' && path.startsWith('/api/reports/')) {
+        const filename = decodeURIComponent(path.slice('/api/reports/'.length));
+        if (!validName(filename) || !(await lstat(dir)).isDirectory()) return missing();
+        // Require an exact, regular entry so Windows path aliases cannot select another report.
+        const files = await readdir(dir, {withFileTypes:true});
+        if (!files.some(entry => entry.name === filename && entry.isFile())) return missing();
+        await unlink(join(dir, filename));
+        return send(200, {deleted:filename});
+      }
+      if (req.method !== 'GET') return send(405, { error: '不支持该请求方法' });
+      if (path === '/api/tasks/current') return send(200, tasks.get());
+      if (path === '/api/reports') {
+        const reports = [];
+        for (const entry of await readdir(dir, { withFileTypes: true })) {
+          if (!entry.isFile() || !validName(entry.name)) continue;
+          const info = await readReport(dir, entry.name).catch(e => {
+            if (e.code !== 'ENOENT') throw e;
+          });
+          if (info) reports.push(info);
+        }
+        return send(200, reports.sort((a,b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt) || a.filename.localeCompare(b.filename)));
+      }
+      if (path.startsWith('/api/reports/')) {
+        const report = await readReport(dir, decodeURIComponent(path.slice('/api/reports/'.length)), true);
+        return report ? send(200, report) : missing();
+      }
+      const charts = guests && path === '/charts.js';
+      const asset = charts ? 'app.js' : path === '/' ? 'index.html' : path.slice(1);
+      if (!assets.has(asset)) return missing();
+      let file = await readFile(join(root, 'public', asset));
+      if (guests) {
+        if (asset === 'index.html')
+          file = Buffer.from(file.toString().replace('<html lang="zh-CN">','<html lang="zh-CN" data-guest>'));
+        if (asset === 'app.js') {
+          const split = file.indexOf('/* Bundled dependency: lightweight-charts@');
+          if (split > 0) file = charts ? file.subarray(split) : file.subarray(0,split);
+        }
+        res.setHeader('Vary','Accept-Encoding');
+        if (file.length>1024 && /\bgzip\b/.test(req.headers['accept-encoding'])) {
+          file = gzipSync(file);
+          res.setHeader('Content-Encoding','gzip');
+        }
+        if (asset !== 'index.html') res.setHeader('Cache-Control','private, max-age=3600');
+      }
+      send(200, file, mime[extname(asset)]);
+    } catch (e) {
+      if (e.code === 'ENOENT' || e instanceof URIError) return missing();
+      send(500, { error: req.method === 'DELETE' ? '删除失败，请检查文件权限或占用情况' : '读取失败，请检查 reports 目录和文件权限' });
+    }
+  });
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT || 8765);
+  dashboard().listen(port, '127.0.0.1', () => console.log('TradingAgents  http://127.0.0.1:' + port));
+}

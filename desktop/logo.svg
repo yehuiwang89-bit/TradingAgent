@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x1=".12" x2=".82" y1="0" y2="1">
+      <stop stop-color="#2468d5"/><stop offset=".55" stop-color="#103d91"/><stop offset="1" stop-color="#08245a"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tile)" d="M128 4C182 4 209 4 230 25S252 74 252 128 251 210 230 231 182 252 128 252 47 252 26 231 4 182 4 128 5 46 26 25 74 4 128 4Z"/>
+  <path fill="#fff" d="M40 74H151L139 99H102V181H75V99H40Z"/>
+  <path fill="#fff" d="M106 181L151 82Q155 73 164 73T177 82L221 181H192L164 113L135 181Z"/>
+  <circle cx="164" cy="169" r="12.5" fill="#78e1ff"/>
+</svg>
