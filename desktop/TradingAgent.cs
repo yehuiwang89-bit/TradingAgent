@@ -51,6 +51,7 @@ sealed class TradingAgent : Form {
             Directory.CreateDirectory(folder);
             keyFile = Path.Combine(folder,"deepseek.bin");
             themeFile = Path.Combine(folder,"light");
+            var colorsFile = Path.Combine(folder,"red-up");
             if (File.Exists(keyFile)) {
                 try {
                     saved = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(keyFile), null, DataProtectionScope.CurrentUser));
@@ -105,6 +106,8 @@ sealed class TradingAgent : Form {
                     if (msg == "reports") Process.Start("explorer.exe","\"" + Path.Combine(folder,"reports") + "\"");
                     if (msg == "light") File.WriteAllText(themeFile,"");
                     if (msg == "dark") File.Delete(themeFile);
+                    if (msg == "red-up") File.WriteAllText(colorsFile,"");
+                    if (msg == "green-up") File.Delete(colorsFile);
                     if (msg == "forget") {
                         File.Delete(keyFile);
                         saved = "";
@@ -118,7 +121,9 @@ sealed class TradingAgent : Form {
                 if (msg=="ready" || msg=="forget" || msg.StartsWith("save:"))
                     web.PostWebMessageAsString(saved.Length > 0 ? "saved":"empty");
             };
-            await web.AddScriptToExecuteOnDocumentCreatedAsync("localStorage.theme='"+(File.Exists(themeFile)?"light":"dark")+"'");
+            await web.AddScriptToExecuteOnDocumentCreatedAsync(
+                "localStorage.theme='"+(File.Exists(themeFile)?"light":"dark")+"';"+
+                "localStorage.marketColors='"+(File.Exists(colorsFile)?"red-up":"green-up")+"';");
             web.Navigate(origin);
         } catch (WebView2RuntimeNotFoundException) {
             if (MessageBox.Show("请先安装 Microsoft Edge WebView2 运行时。打开微软下载页？",Text,MessageBoxButtons.YesNo)==DialogResult.Yes)

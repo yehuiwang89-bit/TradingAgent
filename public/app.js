@@ -31,7 +31,7 @@ const paths = {
 function icon(key) {
   return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
 }
-document.querySelectorAll('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)));
+document.querySelectorAll('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.getAttribute('data-icon'))));
 
 let activeChart;
 function setTheme(dark) {
@@ -45,6 +45,19 @@ setTheme(localStorage.theme !== 'light');
 $('#theme').onclick = () => {
   setTheme(localStorage.theme !== 'dark');
   if (desktop) desktop.postMessage(localStorage.theme);
+};
+function marketColors(redUp) {
+  const toggle = $('#colors');
+  document.documentElement.classList.toggle('red-up', redUp);
+  toggle.ariaPressed = String(redUp);
+  toggle.title = redUp ? '红涨绿跌，点击切换为绿涨红跌' : '绿涨红跌，点击切换为红涨绿跌';
+  localStorage.marketColors = redUp ? 'red-up' : 'green-up';
+  activeChart?.retint();
+}
+marketColors(localStorage.marketColors === 'red-up');
+$('#colors').onclick = () => {
+  marketColors(localStorage.marketColors !== 'red-up');
+  if (desktop) desktop.postMessage(localStorage.marketColors);
 };
 function sidebar(open) {
   document.body.classList.toggle('show-side', open);
@@ -92,7 +105,7 @@ async function api(url, options) {
 }
 $('#create').onclick = () => {
   const now = new Date();
-  const today = new Date(now - now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const today = new Date(now.getTime() - now.getTimezoneOffset()*60000).toISOString().slice(0,10);
   modal('新建分析', `<form id="task">
     <label>标的代码<input name="symbol" placeholder="例如 TSLA" required maxlength="15" pattern="[a-zA-Z0-9][a-zA-Z0-9.\\-]{0,14}"></label>
     <label>分析截止日期<input name="date" type="date" value="${today}" max="${today}" required></label>
@@ -118,7 +131,7 @@ $('#create').onclick = () => {
       const request = api('/api/tasks', {method:'POST', headers, body:JSON.stringify(payload)});
       if (e.target.elements.apiKey) e.target.elements.apiKey.value = '';
       const result = await request;
-      if (remember && payload.apiKey) desktop.postMessage('save:' + payload.apiKey.trim());
+      if (remember && typeof payload.apiKey==='string') desktop.postMessage('save:' + payload.apiKey.trim());
       $('#modal').close();
       $('main').scrollTop = 0;
       followTask(result);
@@ -130,9 +143,13 @@ $('#create').onclick = () => {
   $('#task input').focus();
 };
 
-let poll;
-function showTask(running, message) {
+let poll, toastTimer;
+function showTask(running, message, success = false) {
   const bar = $('#progress');
+  clearTimeout(toastTimer);
+  bar.onmouseenter = bar.onmouseleave = null;
+  bar.classList.remove('leaving');
+  bar.classList.toggle('success', success);
   $('#create').disabled = running;
   $('#create').innerHTML = running ? '<i class="spinner" aria-hidden="true"></i><span>分析中</span>' : icon('plus') + '新建分析';
   bar.hidden = false;
@@ -141,8 +158,25 @@ function showTask(running, message) {
     const close = document.createElement('button');
     close.ariaLabel = '关闭任务提示';
     close.innerHTML = icon('close');
-    close.onclick = () => { bar.hidden = true; };
+    close.onclick = () => { clearTimeout(toastTimer); bar.hidden = true; };
     bar.append(close);
+    if (success) {
+      let remaining = 4000, started;
+      function resume() {
+        started = performance.now();
+        toastTimer = setTimeout(() => {
+          bar.onmouseenter = bar.onmouseleave = null;
+          bar.classList.add('leaving');
+          toastTimer = setTimeout(() => { bar.hidden = true; }, 200);
+        },remaining);
+      }
+      bar.onmouseenter = () => {
+        clearTimeout(toastTimer);
+        if (started) remaining -= performance.now() - started;
+      };
+      bar.onmouseleave = resume;
+      if (!bar.matches(':hover')) resume();
+    }
   }
 }
 function followTask(task) {
@@ -161,7 +195,7 @@ function followTask(task) {
       }
     }, 1000);
   } else if (task.status === 'completed') {
-    showTask(false, task.symbol + ' 分析完成，报告已保存。');
+    showTask(false, task.symbol + ' 分析完成，报告已保存。', true);
     $('#query').value = '';
     $('#filters').reset();
     selected = task.filename;
@@ -171,29 +205,42 @@ function followTask(task) {
 
 let list = [], selected, ascending = false;
 const brands = {
+  AMD:'amd', AVGO:'broadcom',
   TSLA:'tesla', NVDA:'nvidia', SPCX:'spacex', AAPL:'apple', MSFT:'microsoft',
   META:'meta', ANT:'anthropic', CRCL:'circle', IBM:'ibm', GOOG:'google', GOOGL:'google'
 };
 function logo(symbol) {
   const key = symbol.toUpperCase();
   const brand = brands[key];
-  if (!brand) return `<span class="logo" aria-hidden="true">${escape(Array.from(key)[0] || '?')}</span>`;
+  if (!brand) return `<span class="logo fallback" aria-hidden="true">${escape(key.slice(0,4) || '?')}</span>`;
   const mark = ['tesla','nvidia','spacex'].includes(brand)
     ? `<img src="/${brand}.svg" alt="">`
     : `<svg viewBox="0 0 24 24"><use href="#mark-${brand}" width="24" height="24"/></svg>`;
   return `<span class="logo ${brand}" aria-hidden="true">${mark}</span>`;
 }
-function tone(value) {
-  if (value === '待评估') return 'pending';
-  return /买入|多|buy/i.test(value) ? 'green' : /卖出|空|sell/i.test(value) ? 'red':'amber';
+const ratings = Object.freeze({bullish:'偏多',neutral:'偏中性',bearish:'偏空',pending:'待评估'});
+const summaryOf = d => text(d.summary) || text(d.final_trade_decision) || text(d.investment_plan);
+function ratingOf(r, summary = '') {
+  const explicit = text(r.rating).toLowerCase();
+  if (Object.hasOwn(ratings, explicit)) return explicit;
+  if (/^(强烈)?(买入|增持|看多|偏多|buy|strong_buy)$/.test(explicit)) return 'bullish';
+  if (/^(强烈)?(卖出|减持|看空|偏空|sell|strong_sell)$/.test(explicit)) return 'bearish';
+  if (/^(偏?中性|持有|观望|hold)$/.test(explicit)) return 'neutral';
+  if (explicit && !/^(暂无|无|n\/a|unknown|未评级)$/.test(explicit)) return 'pending';
+  // Ignore trailing source notes and never infer a verdict from debate or news.
+  const last = summary.replace(/\[[^\]]{1,40}\]/g,'').replace(/（(?:依据|来源|注)[^）]*）\s*$/,'')
+    .split(/[。！？!?\n]+/).map(s=>s.trim()).filter(Boolean).at(-1) || '';
+  const matches = last.match(/偏多|看多|偏?中性|偏空|看空|持有/g) || [];
+  if (matches.length !== 1 || /(?:不|未|难以|无法|并非|没有|不能)(?:再|明确)?(?:偏多|看多|偏?中性|偏空|看空|持有)/.test(last)) return 'pending';
+  if (matches[0]==='持有' && !/(?:暂给|评级|建议|维持|结论)[：为“”\s]*持有/.test(last)) return 'pending';
+  return matches[0].endsWith('多') ? 'bullish' : matches[0].endsWith('空') ? 'bearish' : 'neutral';
 }
-function badge(value) {
-  return value ? `<span class="badge ${tone(value)}">${escape(value)}</span>`:'';
+function ratingBadge(code) {
+  return `<span class="badge ${code}">${ratings[code]}</span>`;
 }
-const ratingOf = r => r.rating || '待评估';
 const reportTime = r => r.date + (Date.parse(r.createdAt) ? ' · ' + new Date(r.createdAt).toTimeString().slice(0,5) : '');
 const percent = v => (v > 0 ? '+' : '') + v.toFixed(2) + '%';
-const direction = v => v > 0 ? 'green' : v < 0 ? 'red' : '';
+const direction = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
 function reportData(r) {
   const data = r.content;
   return (data && typeof data === 'object' && Object.keys(data).length === 1 ? data[r.date] : null) ?? data ?? {};
@@ -207,27 +254,37 @@ function readDetail(filename) {
   }
   return loading.get(filename);
 }
-function showQuote(button, r, detail) {
-  const target = button.querySelector('.last');
-  if (r.quoteHTML !== undefined) {
-    target.innerHTML = r.quoteHTML;
-    return;
-  }
-  (detail ? Promise.resolve(detail) : readDetail(r.filename)).then(report=>{
-    const data = reportData(report);
-    const quote = data.quote ?? data.daily?.at?.(-1);
-    const previous = data.daily?.at?.(-2)?.close;
-    const change = quote?.changePercent ?? (previous > 0 ? (quote?.close/previous-1)*100 : null);
-    r.quoteHTML = Number.isFinite(quote?.close) ? `<b>${quote.close.toFixed(2)}</b>` +
-      (Number.isFinite(change) ? `<span class="${direction(change)}">${percent(change)}</span>` : '') : '';
-    target.innerHTML = r.quoteHTML;
-  }).catch(()=>{}); // Missing quote data must not block opening the report.
+// Both the sidebar and chart use the latest trading date, never the report date.
+function latestQuote(d) {
+  const bars = Array.isArray(d.daily) ? d.daily : [];
+  const last = bars.at(-1);
+  const q = d.quote;
+  const price = last ?? q;
+  if (!Number.isFinite(price?.close)) return null;
+  const prev = bars.at(-2)?.close;
+  const change = prev > 0 ? Math.round((price.close/prev-1)*10000)/100 :
+    (!last || q?.date===last.date) && Number.isFinite(q?.changePercent) ? q.changePercent : null;
+  return {price:price.close.toFixed(2),date:text(price.date),change};
+}
+function enrich(item, detail) {
+  const d = reportData(detail);
+  item.ratingCode = ratingOf(detail, summaryOf(d));
+  const q = latestQuote(d);
+  item.quoteHTML = q ? `<b>${q.price}</b><span class="${direction(q.change)}">${q.change==null ? '—' : percent(q.change)}</span>
+    <small>交易日 ${escape(q.date || '未知')}</small>` : '';
+}
+async function showQuote(button, item) {
+  try {
+    if (item.quoteHTML === undefined) enrich(item,await readDetail(item.filename));
+    button.querySelector('.last').innerHTML = item.quoteHTML;
+    button.querySelector('.badge').outerHTML = ratingBadge(item.ratingCode);
+  } catch { /* A missing report should not prevent reading the rest of the list. */ }
 }
 const visibleRows = new IntersectionObserver(changes=>{
   for (const {isIntersecting,target} of changes) {
     if (!isIntersecting || !target.isConnected) continue;
     visibleRows.unobserve(target);
-    showQuote(target,target.report);
+    if ('report' in target) showQuote(target,target.report);
   }
 }, {root:$('#reports')});
 function renderList() {
@@ -235,7 +292,7 @@ function renderList() {
   const [rating,start,end] = ['#rating','#start','#end'].map(id => $(id).value);
   $('#filter').classList.toggle('active', Boolean(rating || start || end));
   const entries = list.filter(r => `${r.symbol} ${r.name} ${r.filename}`.toLowerCase().includes(q)
-    && (!rating || rating === ratingOf(r)) && (!start || r.date >= start) && (!end || r.date <= end));
+    && (!rating || rating === r.ratingCode) && (!start || r.date >= start) && (!end || r.date <= end));
   if (ascending) entries.reverse();
   $('#count').textContent = entries.length;
   $('.order span').textContent = q || rating || start || end ? '筛选结果' : '全部报告';
@@ -244,7 +301,7 @@ function renderList() {
   $('#sort').ariaLabel = ascending ? '日期升序，点击降序' : '日期降序，点击升序';
   visibleRows.disconnect();
   $('#reports').innerHTML = entries.map(r => `<button class="entry" title="${escape([r.name,r.filename].filter(Boolean).join(' · '))}" aria-current="${r.filename === selected}">
-    ${logo(r.symbol)}<span class="stock"><strong>${escape(r.symbol)}</strong>${badge(ratingOf(r))}<time>${escape(reportTime(r))}</time></span>
+    ${logo(r.symbol)}<span class="stock"><strong>${escape(r.symbol)}</strong>${ratingBadge(r.ratingCode)}<time>${escape(reportTime(r))}</time></span>
     <span class="last" title="报告最新收盘价与单日涨跌幅"></span></button>`).join('')
     || `<p class="empty">${list.length ? '没有匹配的报告':guest ? '暂无访客报告':desktop ? '暂无本机报告':'reports/ 中暂无报告'}</p>`;
   $('#reports').querySelectorAll('button').forEach((b,i) => {
@@ -254,7 +311,18 @@ function renderList() {
     else if (b.report.filename !== selected && b.report.format === 'json') visibleRows.observe(b);
   });
 }
-$('#query').oninput = $('#filters').oninput = renderList;
+// Off-screen reports are normally lazy. A rating filter also needs their summaries.
+async function filterList() {
+  if ($('#rating').value) {
+    const missing = list.filter(r=>r.format==='json' && r.quoteHTML===undefined && r.ratingCode==='pending');
+    while (missing.length && $('#rating').value) {
+      await Promise.allSettled(missing.splice(0,6).map(async r=>enrich(r,await readDetail(r.filename))));
+    }
+  }
+  renderList();
+}
+$('#query').oninput = renderList;
+$('#filters').oninput = filterList;
 $('#filters').onreset = () => requestAnimationFrame(renderList);
 $('#sort').onclick = () => { ascending = !ascending; renderList(); };
 $('#filter').onclick = () => {
@@ -269,10 +337,8 @@ async function refresh() {
   reportActions(false);
   try {
     list = await api('/api/reports');
-    const rating = $('#rating').value;
-    const values = [...new Set(list.map(ratingOf))];
-    $('#rating').innerHTML = '<option value="">全部评级</option>' + values.map(v => `<option>${escape(v)}</option>`).join('');
-    if (values.includes(rating)) $('#rating').value = rating;
+    for (const item of list) item.ratingCode = ratingOf(item);
+    if ($('#rating').value) await filterList();
     if (list.length) await openReport(list.find(r => r.filename === selected)?.filename || list[0].filename);
     else {
       clearChart();
@@ -343,16 +409,20 @@ function drawChart(r, d, daily) {
   const hasRange = daily && Number.isFinite(low) && Number.isFinite(high) && low<=last.value && last.value<=high;
   const periods = daily ? [...new Set([5,20,60,data.length].filter(n=>n<=data.length))] : [7,14,30];
   const currency = escape(d.quote?.currency || 'USD');
+  const current = latestQuote(d);
+  const change = current?.change;
   panel.innerHTML = `<div class="row quote">
     <div class="quote-copy">
       <div class="price"><b>${last.value.toFixed(2)}</b><small>${currency}</small><span>${escape(r.symbol)}</span></div>
-      <div class="quote-date"><strong id="change"></strong><span id="interval"></span> · ${day(last.time)}</div>
+      <div class="quote-date"><strong id="change" class="${direction(change)}">${change==null ? '—' : percent(change)}</strong>当日 · ${escape(current?.date || '交易日未知')}</div>
     </div>
+    <div class="period-info">
     <div class="periods" role="group" aria-label="价格走势区间">${periods.map(n=>{
       const all = daily && n===data.length;
       const label = (all ? '全部 ' : '近 ') + n + (daily ? ' 个交易日' : ' 日');
       return `<button data-days="${n}" title="${label}" aria-label="${label}">${all ? '全部' : n+'日'}</button>`;
-    }).join('')}</div></div>
+    }).join('')}</div>
+    <div class="period-return"><span id="interval"></span> <strong id="periodChange"></strong></div></div></div>
     ${hasRange ? `<div class="day-range" title="当日最低价至最高价，圆点表示收盘价">
       <span>当日价格范围</span><b>${low.toFixed(2)}</b>
       <div class="track"><i></i></div><b>${high.toFixed(2)}</b>
@@ -388,7 +458,7 @@ function drawChart(r, d, daily) {
   function retint() {
     const css = getComputedStyle(panel);
     const color = key=>css.getPropertyValue('--'+key).trim();
-    const line = color(direction(periodChange) || 'muted');
+    const line = color(periodChange ? 'color-'+direction(periodChange) : 'muted');
     const cross = {color:color('muted'),style:lc.LineStyle.Dashed,width:1};
     chart.applyOptions({
       layout:{background:{type:lc.ColorType.Solid,color:color('panel')},textColor:color('muted')},
@@ -400,8 +470,8 @@ function drawChart(r, d, daily) {
     const values = data.slice(- (daily ? n : Math.ceil(n*data.length/30)));
     periodChange = (last.value/values[0].value-1)*100;
     const label = daily && n===data.length ? '全部' : n+'日';
-    $('#change').className = direction(periodChange);
-    $('#change').textContent = percent(periodChange);
+    $('#periodChange').className = direction(periodChange);
+    $('#periodChange').textContent = percent(periodChange);
     $('#interval').textContent = label+'涨跌';
     plot.setAttribute('aria-label',`${r.symbol} ${label}收盘价走势，${values[0].value} 至 ${last.value} ${d.quote?.currency || 'USD'}`);
     for (const button of panel.querySelectorAll('[data-days]')) button.ariaPressed = Number(button.dataset.days)===n;
@@ -465,77 +535,161 @@ function prose(value, collapsible = false) {
   const more = collapsible && lines.length > 4 ? lines.splice(3) : [];
   return `<div class="prose">${pointList(lines)}${more.length ? `<details><summary>其余 ${more.length} 条${icon('down')}</summary>${pointList(more)}</details>` : ''}</div>`;
 }
+/** @type {[string,string,RegExp][]} */
+const metrics = [
+  ['revenue','营业收入',/营收|营业收入/],
+  ['netIncomeCommon','归属普通股净利润',/净利(?:润)?/],
+  ['operatingCashFlow','经营现金流',/经营(?:活动)?现金流|OCF/i],
+  ['freeCashFlow','自由现金流',/自由现金流|FCF/i]
+];
 function financialStrip(q) {
   if (!q || q.currency !== 'USD') return '';
-  const items = [['营业收入',q.revenue],['归属普通股净利润',q.netIncomeCommon],['经营现金流',q.operatingCashFlow],['自由现金流',q.freeCashFlow]];
-  const metrics = items.filter(([,v]) => Number.isFinite(v)).map(([k,v]) =>
-    `<div><dt>${k}</dt><dd class="${v<0?'red':''}">${(v/1e8).toFixed(2)}</dd></div>`).join('');
-  return metrics ? `<div class="financials"><div>季度财报 · 截至 ${escape(q.period)} · 亿美元 [F1]</div><dl>${metrics}</dl></div>` : '';
+  const cells = metrics.filter(([key]) => Number.isFinite(q[key])).map(([key,label]) =>
+    `<div data-metric="${key}"><dt>${label}</dt><dd class="${q[key]<0?'down':''}">${(q[key]/1e8).toFixed(2)}</dd></div>`).join('');
+  return cells ? `<div class="financials" id="quarter"><div>季度财报 · 截至 ${escape(q.period)} · 亿美元 [F1]</div><dl>${cells}</dl></div>` : '';
 }
-function sourceRow(s) {
+function sourceRow(s, prefix = 'ref-') {
   const label = escape([s.tool,s.label || s.title || s.source].filter(Boolean).join(' · '));
   const safe = typeof s.url === 'string' && URL.canParse(s.url) && new URL(s.url).protocol === 'https:';
   const link = safe ? `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${label} ↗</a>` : label;
-  return `<p class="source-row" id="ref-${escape(s.id)}" tabindex="-1"><b>[${escape(s.id)}]</b> ${link} <span>${escape([s.source,s.asOf].filter(Boolean).join(' · '))}</span></p>`;
+  return `<p class="source-row" id="${prefix}${escape(s.id)}" tabindex="-1"><b>[${escape(s.id)}]</b> ${link} <span>${escape([s.source,s.asOf].filter(Boolean).join(' · '))}</span></p>`;
 }
 let highlightTimer;
-function jumpToSource(row) {
-  row.closest('details.evidence').open = true;
+function locate(row, marks = [row]) {
   clearTimeout(highlightTimer);
-  $('.source-row.highlight')?.classList.remove('highlight');
-  row.classList.add('highlight');
+  document.querySelectorAll('.highlight').forEach(el=>el.classList.remove('highlight'));
+  row.tabIndex = -1;
   row.focus({preventScroll:true});
-  row.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant':'smooth', block:'center'});
-  highlightTimer = setTimeout(() => row.classList.remove('highlight'), 2600);
+  const instant = row.closest('dialog') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  row.scrollIntoView({behavior:instant ? 'instant':'smooth',block:'center'});
+  marks.forEach(el=>el.classList.add('highlight'));
+  highlightTimer = setTimeout(()=>marks.forEach(el=>el.classList.remove('highlight')),2300);
+}
+function originalPanel(r, sources, target = '') {
+  const index = sources.map(s=>sourceRow(s,'original-')).join('');
+  modal('查看原文', `<h3 class="filename">${escape(r.filename)}</h3><pre>${escape(r.raw)}</pre>` +
+    (index ? `<section class="evidence original"><h3>分析来源</h3>${index}</section>` : ''));
+  if (target) locate(document.getElementById('original-'+target));
 }
 
-function linkCitations(sources) {
-  const byId = new Map(sources.map(s => [s.id,s]));
-  // Replace text nodes only. Keep report HTML, code, raw JSON and unresolved IDs untouched.
-  for (const block of document.querySelectorAll('#report :is(.prose,.case li,.area details p,.financials>div,.markdown)')) {
-    const walker = document.createTreeWalker(block,NodeFilter.SHOW_TEXT);
-    const nodes = [];
-    while (walker.nextNode()) {
-      const node = walker.currentNode;
-      if (node.data.includes('[') && !node.parentElement.closest('pre,code,a,button')) nodes.push(node);
+const tip = $('#citationTip');
+function hideCitation() { tip.hidden = true; }
+document.addEventListener('scroll',hideCitation,true);
+window.addEventListener('resize',hideCitation);
+document.addEventListener('keydown',e=>{if(e.key==='Escape') hideCitation();});
+function CitationBadge(s, context, d, openOriginal) {
+  const {id} = s;
+  const kind = id[0].toUpperCase();
+  const label = s.label || s.title || s.source || id;
+  const category = {F:'季度财报',M:'收盘行情',N:'新闻标题',E:'扩展证据'}[kind] || '分析来源';
+  let date = s.asOf, detail = label, target, marks;
+  if (kind==='F' && d.quarter?.currency==='USD') {
+    const q = d.quarter;
+    const available = metrics.filter(([key])=>Number.isFinite(q[key]));
+    const chosen = available.filter(([,,pattern])=>pattern.test(context));
+    const values = chosen.length ? chosen : available;
+    date = q.period;
+    detail = values.map(([key,name])=>name+' '+(q[key]/1e8).toFixed(2)+' 亿美元').join(' · ') || label;
+    target = $('#quarter');
+    if (chosen.length) marks = chosen.map(([key])=>$(`[data-metric="${key}"]`)).filter(Boolean);
+  } else if (kind==='M') {
+    const q = latestQuote(d);
+    if (q) {
+      date = q.date;
+      detail = q.price+' '+(d.quote?.currency || 'USD')+(q.change==null?'':' · 当日 '+percent(q.change));
     }
-    for (const node of nodes) {
-      const parts = [];
-      let start = 0;
-      for (const match of node.data.matchAll(/\[([A-Za-z]+\d+)\]/g)) {
-        const id = match[1], s = byId.get(id);
-        const row = document.getElementById('ref-'+id);
-        if (!s || !row) continue;
-        const tag = document.createElement('span');
-        tag.className = 'citation';
-        const button = document.createElement('button');
-        button.textContent = id;
-        button.title = s.label || s.title || s.source || id;
-        button.ariaLabel = '查看来源 ' + id + ' · ' + button.title;
-        button.setAttribute('aria-controls',row.id);
-        button.onclick = () => jumpToSource(row);
-        tag.append(button);
-        const link = row.querySelector('a');
-        if (link && /^N\d+$/i.test(id)) {
-          const external = link.cloneNode(false);
-          external.title = external.ariaLabel = '在新标签页打开 · ' + button.title;
-          external.textContent = '↗';
-          tag.append(external);
-        }
-        parts.push(node.data.slice(start,match.index));
-        start = match.index + match[0].length;
-        // Bind punctuation to its preceding citation even at a narrow line break.
-        const suffix = node.data.slice(start).match(/^\s*[，。；：、！？）”.,;:!?]+/)?.[0];
-        if (suffix) {
-          const group = document.createElement('span');
-          group.className = 'with-stop';
-          group.append(tag,suffix.trim());
-          parts.push(group);
-          start += suffix.length;
-        } else parts.push(tag);
+    target = $('#chart');
+  } else if (kind==='E') {
+    date ||= d.date ? '报告日 '+d.date : '';
+    detail = s.value ?? s.result ?? (context.trim() || label);
+  }
+  const tag = document.createElement('span');
+  tag.className = 'citation';
+  const button = document.createElement('button');
+  const title = [id,category,date].filter(Boolean).join(' · ');
+  button.textContent = id;
+  button.ariaLabel = title+' · '+detail;
+  button.setAttribute('aria-controls',target?.id || (target ? 'quarter' : 'modal'));
+  function preview() {
+    tip.innerHTML = `<b>${escape(title)}</b>${escape(detail)}`;
+    tip.hidden = false;
+    const rect = button.getBoundingClientRect();
+    const x = Math.min(innerWidth-tip.offsetWidth-10,rect.left+rect.width/2-tip.offsetWidth/2);
+    tip.style.left = Math.max(10,x)+'px';
+    const top = rect.top-tip.offsetHeight-8;
+    tip.style.top = (top>=8 ? top : rect.bottom+8)+'px';
+  }
+  button.onmouseenter = button.onfocus = preview;
+  button.onmouseleave = button.onblur = hideCitation;
+  button.onclick = () => {
+    hideCitation();
+    if (target) locate(target,marks);
+    else openOriginal(id);
+  };
+  tag.append(button);
+  const link = document.getElementById('ref-'+id)?.querySelector('a');
+  if (link instanceof HTMLAnchorElement && kind==='N') {
+    const external = document.createElement('a');
+    external.href = link.href;
+    external.target = '_blank';
+    external.rel = 'noopener noreferrer';
+    external.title = external.ariaLabel = '在新标签页打开 · ' + label;
+    external.textContent = '↗';
+    tag.append(external);
+  }
+  return tag;
+}
+
+function expandReferences(content,byId) {
+  return content.replace(/\[([a-z])(\d+)[-–~]\1(\d+)\]/gi,(raw,prefix,a,b)=>{
+    const count = Number(b)-Number(a)+1;
+    if (count<2 || count>20) return raw;
+    const ids = Array.from({length:count},(_,i)=>prefix+(Number(a)+i));
+    return ids.every(id=>byId.has(id)) ? ids.map(id=>'['+id+']').join('') : raw;
+  }).replace(/\[([a-z]+\d+(?:[,，、]\s*[a-z]+\d+)+)\]/gi,(_,group)=>
+    group.split(/[,，、]\s*/).map(id=>'['+id+']').join(''))
+    .replace(/\[([a-z]+\d+)[,，]\s*((?:计算|比率)见)(e\d+)\]/gi,'[$1]（$2[$3]）');
+}
+function linkCitations(sources,d,openOriginal) {
+  const byId = new Map(sources.map(s=>[s.id,s]));
+  const root = $('#report');
+  const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!(node instanceof Text)) continue;
+    if (node.parentElement.closest('.points,.area details p,.financials>div,.markdown') &&
+        !node.parentElement.closest('pre,code,a,button') && /\d/.test(node.textContent)) nodes.push(node);
+  }
+  // Keep citation ranges, punctuation and financial amounts intact, without injecting report HTML.
+  const token = /\[([a-z]+\d+)\]|(?:净利(?:润)?|营收|自由现金流|经营现金流|低于|高于|跌破|超过|站上|收复)?(?:MA)?[+\-−]?\d+(?:,\d{3})*(?:\.\d+)?[ \t]*(?:万亿(?:美元|元)?|亿(?:美元|元)?|万(?:美元|元|辆|股)?|美元|元|日(?:均线)?|%|％|倍|个基点|个百分点)/gi;
+  for (const node of nodes) {
+    const parts = [];
+    const content = expandReferences(node.textContent,byId);
+    let start = 0;
+    for (const match of content.matchAll(token)) {
+      const [,id] = match;
+      const group = document.createElement('span');
+      if (id) {
+        if (!byId.has(id)) continue;
+        // pointList puts sentence punctuation before trailing citations.
+        const context = content.slice(0,match.index).replace(/(?:\[[a-z]+\d+\]|[。；！？\s])+$/gi,'')
+          .split(/[。；！？\n]/).at(-1);
+        group.className = 'with-stop';
+        group.append(CitationBadge(byId.get(id),context,d,openOriginal));
+      } else {
+        group.className = 'amount';
+        group.textContent = match[0];
       }
-      if (parts.length) node.replaceWith(...parts,node.data.slice(start));
+      parts.push(content.slice(start,match.index),group);
+      start = match.index+match[0].length;
+      const suffix = content.slice(start).match(/^\s*[，。；：、！？）”.,;:!?]+/)?.[0];
+      if (suffix) {
+        group.append(suffix.trim());
+        start += suffix.length;
+      }
     }
+    if (parts.length) node.replaceWith(...parts,content.slice(start));
   }
 }
 let chartLibrary;
@@ -564,30 +718,29 @@ function renderChart(r,d,daily) {
     panel.textContent = '图表暂时无法加载，请重新打开报告。';
   });
 }
-function view(r) {
+function view(r, ratingCode) {
   clearChart();
   const d = reportData(r);
   const title = `<div class="heading row">${logo(r.symbol)}
     <div class="identity"><div class="row"><h1>${escape(r.symbol)}</h1><strong>${escape(r.name)}</strong>${r.demo ? '<span class="demo">模拟报告</span>':''}</div>
     <div class="meta">${[text(d.company),text(d.exchange)].filter(Boolean).map(v => `<span>${escape(v)}</span>`).join('')}<time>${icon('calendar')}${escape(r.date)}</time></div></div>
     </div>`;
-  const summary = text(d.summary) || text(d.final_trade_decision) || text(d.investment_plan);
+  const summary = summaryOf(d);
   const confidence = Number.isFinite(d.confidence) && d.confidence >= 0 && d.confidence <= 100;
-  const rating = tone(r.rating);
   const daily = Array.isArray(d.daily) && d.daily.length>=2 && d.daily.length<=5000 &&
     d.daily.every(b=>Number.isFinite(b?.close) && b.close>0 && /^\d{4}-\d{2}-\d{2}$/.test(b.date));
   const withChart = daily || Array.isArray(d.prices) && d.prices.length >= 30 && d.prices.length <= 5000 &&
     d.prices.every(v => Number.isFinite(v) && v > 0) && Number.isFinite(Date.parse(r.date));
   const conclusion = summary || r.rating || confidence || withChart ? `<section class="summary ${withChart ? 'split':''}">
-    <div class="conclusion panel"><h2>${icon('report')}核心结论${r.rating ? '' : badge(ratingOf(r))}</h2>
+    <div class="conclusion panel"><h2>${icon('report')}核心结论${ratingBadge(ratingCode)}</h2>
     <div class="row verdict">
-      ${r.rating ? `<strong class="${rating}">${icon(rating === 'green' ? 'up':rating === 'red' ? 'fall':'flat')}${escape(r.rating)}</strong>`:''}
+      ${r.rating && r.rating !== ratings[ratingCode] && !Object.hasOwn(ratings,r.rating) ? `<span>原始评级 · ${escape(r.rating)}</span>`:''}
       ${confidence ? `<div class="confidence">置信度 <b>${d.confidence}%</b><meter min="0" max="100" value="${d.confidence}"></meter></div>`:''}
     </div>
     ${prose(summary)}</div>${withChart ? '<div id="chart" class="panel"></div>':''}${financialStrip(d.quarter)}</section>` : '';
   function caseFor(bull, value) {
     const lines = (Array.isArray(value) ? value : [value]).flatMap(points);
-    return `<div class="case ${bull ? 'green bull':'red bear'}">
+    return `<div class="case ${bull ? 'up bull':'down bear'}">
       <h3>${icon(bull ? 'up':'fall')}${bull ? '看多观点':'看空观点'}</h3>
       ${pointList(lines.length ? lines : ['报告未提供'])}</div>`;
   }
@@ -599,7 +752,7 @@ function view(r) {
     const item = d[key] ?? d[legacy], body = text(item?.text) || text(item);
     if (!body) return '';
     const extra = text(item?.detail);
-    return `<div class="panel area ${key}"><div class="row"><h3><i>${icon(ico)}</i>${label}</h3>${badge(text(item?.signal))}</div>
+    return `<div class="panel area ${key}"><div class="row"><h3><i>${icon(ico)}</i>${label}</h3>${text(item?.signal) ? `<span class="badge">${escape(item.signal)}</span>` : ''}</div>
       ${prose(body,true)}
       ${extra ? `<details><summary>详细分析${icon('down')}</summary><p>${escape(extra)}</p></details>`:''}</div>`;
   }).join('');
@@ -616,17 +769,19 @@ function view(r) {
     ${d.model ? `<p>${escape(d.model)}</p>` : ''}
     ${sources.length ? '' : '<p>未提供可核查的引用，请独立核实。</p>'}
     ${daily && d.quote ? `<p>图表保留 ${d.daily.length} 个交易日的日线。提供给模型的行情摘要包含最新交易日数据和可计算的均线。</p>` : ''}
-    ${sources.filter(s=>!/^N\d+$/.test(s.id)).map(sourceRow).join('')}
-    ${sources.some(s=>/^N\d+$/.test(s.id)) ? '<h3>相关新闻 · 仅标题</h3>'+sources.filter(s=>/^N\d+$/.test(s.id)).map(sourceRow).join('') : ''}
+    ${sources.filter(s=>!/^N\d+$/.test(s.id)).map(s=>sourceRow(s)).join('')}
+    ${sources.some(s=>/^N\d+$/.test(s.id)) ? '<h3>相关新闻 · 仅标题</h3>'+sources.filter(s=>/^N\d+$/.test(s.id)).map(s=>sourceRow(s)).join('') : ''}
     ${Array.isArray(d.issues)&&d.issues.length ? `<p>数据提示 · ${escape(d.issues.join('，'))}</p>` : ''}
     ${d.missingCitations?.length ? '<p>部分引用未匹配到数据记录。</p>' : ''}
     ${structured && r.html ? `<details><summary>查看完整回答${icon('down')}</summary><div class="markdown">${r.html}</div></details>` : ''}
   </details>` : '';
   $('#report').innerHTML = title + (structured || fallback) + evidence +
     `<footer>免责声明 · ${r.demo ? '本报告为模拟示例，价格及分析均为虚构。':''}内容仅供研究参考，不构成投资建议。投资有风险，决策需谨慎。</footer>`;
-  if (sources.length) linkCitations(sources);
+  hideCitation();
+  const openOriginal = id=>originalPanel(r,sources,id);
+  linkCitations(sources,d,openOriginal);
   if (withChart) renderChart(r,d,daily);
-  $('#source').onclick = () => modal(r.filename, `<pre>${escape(r.raw)}</pre>`);
+  $('#source').onclick = () => openOriginal('');
   $('#deleteReport').onclick = () => confirmDelete(r);
   $('#save').onclick = () => {
     const a = document.createElement('a');
@@ -644,9 +799,11 @@ async function openReport(name) {
   try {
     const r = await readDetail(name);
     if (name !== selected) return;
+    const item = list.find(item=>item.filename===name);
+    enrich(item,r);
     const row = $('.entry[aria-current=true]');
-    if (row) showQuote(row, row.report, r);
-    view(r);
+    if (row) showQuote(row, item);
+    view(r,item.ratingCode);
     reportActions(true);
     $('main').scrollTop = 0;
   } catch (err) {
@@ -654,6 +811,7 @@ async function openReport(name) {
   }
 }
 async function boot() {
+  for (const [code,label] of Object.entries(ratings)) $('#rating').add(new Option(label,code));
   if (desktop) $('#modal').addEventListener('close', () => $('#body').replaceChildren());
   if (guest) {
     $('.status').innerHTML = '<i></i>访客模式';
