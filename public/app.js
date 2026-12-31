@@ -84,19 +84,12 @@ function showPage(id) {
   document.body.classList.toggle('away',away);
   $('aside').inert = $('#research').inert = away;
   for (const page of document.querySelectorAll('.page')) page.toggleAttribute('hidden',page.id!==id);
-  if (id==='macro') renderCalendar();
+  if (id==='macro') loadMacro();
+  if (id==='settings') fredSettings();
   if (id==='compare') renderPeers();
 }
 for (const button of pageButtons) {
   button.addEventListener('click',()=>showPage(button.getAttribute('aria-controls')));
-}
-function renderCalendar() {
-  const today = new Date();
-  $('#calendarDays').innerHTML = Array.from({length:14},(_,offset)=>{
-    const day = new Date(today);
-    day.setDate(today.getDate()+offset);
-    return `<div><span>周${'日一二三四五六'[day.getDay()]}</span><b>${day.getMonth()+1}/${day.getDate()}</b></div>`;
-  }).join('');
 }
 for (const filter of document.querySelectorAll('.news-filters button')) {
   filter.addEventListener('click',()=>{
@@ -640,7 +633,7 @@ let highlightTimer;
 function locate(row, marks = [row]) {
   clearTimeout(highlightTimer);
   document.querySelectorAll('.highlight').forEach(el=>el.classList.remove('highlight'));
-  row.tabIndex = -1;
+  if (!(row instanceof HTMLButtonElement)) row.tabIndex = -1;
   row.focus({preventScroll:true});
   const instant = row.closest('dialog') || matchMedia('(prefers-reduced-motion: reduce)').matches;
   row.scrollIntoView({behavior:instant ? 'instant':'smooth',block:'center'});
@@ -663,9 +656,11 @@ function CitationBadge(s, context, d, openOriginal) {
   const {id} = s;
   const kind = id[0].toUpperCase();
   const label = s.label || s.title || s.source || id;
-  const category = {F:'季度财报',M:'收盘行情',N:'新闻标题',E:'扩展证据'}[kind] || '分析来源';
+  const category = s.macroTarget ? '宏观指标' : {F:'季度财报',M:'收盘行情',N:'新闻标题',E:'扩展证据'}[kind] || '分析来源';
   let date = s.asOf, detail = label, target, marks;
-  if (kind==='F' && d.quarter?.currency==='USD') {
+  if (s.macroTarget) {
+    target = s.macroTarget;
+  } else if (kind==='F' && d.quarter?.currency==='USD') {
     const q = d.quarter;
     const available = metrics.filter(([key])=>Number.isFinite(q[key]));
     const chosen = available.filter(([,,pattern])=>pattern.test(context));

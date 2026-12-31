@@ -4,10 +4,11 @@ import { readdir, readFile, lstat, unlink } from 'node:fs/promises';
 import { join, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import MarkdownIt from 'markdown-it';
-import { analysisTasks } from './analysis.mjs';
+import { macroService } from './macro.mjs';
+import { analysisTasks, AnalysisError } from './analysis.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
-const assets = new Set(['index.html', 'app.js', 'style.css', 'tesla.svg', 'nvidia.svg', 'spacex.svg', 'spcx.png', 'bull.svg', 'bear.svg', 'logo.svg']);
+const assets = new Set(['index.html', 'app.js', 'macro.js', 'style.css', 'tesla.svg', 'nvidia.svg', 'spacex.svg', 'spcx.png', 'bull.svg', 'bear.svg', 'logo.svg']);
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png':'image/png' };
 const md = new MarkdownIt({ html: false }).disable(['link', 'image', 'autolink']);
 const validName = name => !/^[.]|[\\/:?\x00-\x1f]/.test(name) && /\.(md|markdown|json)$/i.test(name);
@@ -46,7 +47,19 @@ async function readReport(dir, filename, full = false) {
   return { ...info, content: json && !invalid ? data : raw, raw, html: markdown ? md.render(markdown) : undefined };
 }
 
-async function newAnalysis(req, send, tasks, visitor, guests, savedKey) {
+async function listReports(dir) {
+  const reports = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !validName(entry.name)) continue;
+    const info = await readReport(dir, entry.name).catch(e => {
+      if (e.code !== 'ENOENT') throw e;
+    });
+    if (info) reports.push(info);
+  }
+  return reports.sort((a,b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt) || a.filename.localeCompare(b.filename));
+}
+
+async function jsonBody(req,send) {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
     return send(415, { error: '需要 application/json 请求' });
   let body = '';
@@ -55,8 +68,12 @@ async function newAnalysis(req, send, tasks, visitor, guests, savedKey) {
     body += chunk;
     if (body.length > 2048) return send(413, { error: '请求过大' });
   }
-  let job;
-  try { job = JSON.parse(body); } catch { return send(400, { error: '需要 JSON 参数' }); }
+  try { return JSON.parse(body) ?? {}; } catch { return send(400, { error: '需要 JSON 参数' }); }
+}
+
+async function newAnalysis(req, send, tasks, visitor, guests, savedKey) {
+  const job = await jsonBody(req,send);
+  if (job===undefined) return;
   if (!/^[A-Z0-9][A-Z0-9.-]{0,14}$/i.test(str(job?.symbol)) ||
       !validDate(job?.date))
     return send(400, { error: '请填写有效的标的代码和分析日期' });
@@ -67,6 +84,7 @@ async function newAnalysis(req, send, tasks, visitor, guests, savedKey) {
 
 export function dashboard(reportDir = join(root, 'reports'), options) {
   const guests = options?.guests;
+  const macro = guests ? null : macroService(reportDir, options, ()=>listReports(reportDir));
   const localTasks = guests ? null : analysisTasks(reportDir, options);
   return createServer(async (req, res) => {
     res.setHeader('Referrer-Policy','no-referrer');
@@ -97,8 +115,19 @@ export function dashboard(reportDir = join(root, 'reports'), options) {
       } else if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host) ||
           (req.headers.origin && req.headers.origin !== 'http://' + host))
         return send(403, {error:'仅支持本机同源请求'});
+      const savedKey = options?.desktopToken ? req.headers['x-desktop-key'] : undefined;
+      if (path==='/api/macro' || path.startsWith('/api/macro/')) {
+        if (!macro) return send(403,{error:'宏观看板仅限本地使用。'});
+        if (req.method!=='POST') return send(405,{error:'需要 POST 请求'});
+        const body=await jsonBody(req,send);
+        if (body===undefined) return;
+        try { return send(200,await macro(path,body,savedKey)); }
+        catch (error) {
+          return send(503,{error:error instanceof AnalysisError ? error.message : '宏观服务暂不可用，请检查本地缓存权限或网络。'});
+        }
+      }
       if (req.method === 'POST' && path === '/api/tasks')
-        return await newAnalysis(req, send, tasks, visitor, guests, options?.desktopToken ? req.headers['x-desktop-key'] : undefined);
+        return await newAnalysis(req, send, tasks, visitor, guests, savedKey);
       if (req.method === 'DELETE' && path.startsWith('/api/reports/')) {
         const filename = decodeURIComponent(path.slice('/api/reports/'.length));
         if (!validName(filename) || !(await lstat(dir)).isDirectory()) return missing();
@@ -111,15 +140,7 @@ export function dashboard(reportDir = join(root, 'reports'), options) {
       if (req.method !== 'GET') return send(405, { error: '不支持该请求方法' });
       if (path === '/api/tasks/current') return send(200, tasks.get());
       if (path === '/api/reports') {
-        const reports = [];
-        for (const entry of await readdir(dir, { withFileTypes: true })) {
-          if (!entry.isFile() || !validName(entry.name)) continue;
-          const info = await readReport(dir, entry.name).catch(e => {
-            if (e.code !== 'ENOENT') throw e;
-          });
-          if (info) reports.push(info);
-        }
-        return send(200, reports.sort((a,b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt) || a.filename.localeCompare(b.filename)));
+        return send(200, await listReports(dir));
       }
       if (path.startsWith('/api/reports/')) {
         const report = await readReport(dir, decodeURIComponent(path.slice('/api/reports/'.length)), true);

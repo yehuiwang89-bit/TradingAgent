@@ -7,6 +7,7 @@
   <link rel="icon" href="/logo.svg">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/macro.js" defer></script>
 </head>
 <body>
   <!-- Offline SVG marks: Simple Icons (Apple, IBM, Anthropic, AMD), gilbarbara/logos
@@ -80,26 +81,38 @@
   <article id="report" aria-live="polite"></article>
 </main>
 <div class="page" id="macro" role="main" aria-label="宏观经济" hidden>
-  <h1>宏观经济</h1>
+  <div class="macro-heading">
+    <h1>宏观经济</h1>
+    <div class="row"><small id="macroStatus" role="status"></small>
+      <button class="icon" id="reloadMacro" data-icon="refresh" title="刷新指标、市场与日历" aria-label="刷新指标、市场与日历"></button>
+    </div>
+  </div>
   <div class="macro-top">
     <section class="panel">
-      <h2 data-icon="activity">核心宏观指标</h2>
-      <dl class="indicators">
-        <div><dt>CPI</dt><dd>—</dd></div>
-        <div><dt>利率</dt><dd>—</dd></div>
-        <div><dt>失业率</dt><dd>—</dd></div>
-        <div><dt>美债利差</dt><dd>—</dd></div>
-      </dl>
+      <h2 data-icon="activity">核心宏观指标<span>美国 · 近 12 个月</span></h2>
+      <div class="indicators" id="indicators"></div>
     </section>
     <section class="panel">
-      <h2 data-icon="report">AI 宏观定调</h2>
-      <p>接入指标后，这里将显示宏观环境分析。</p>
+      <h2 data-icon="bars">市场情绪与大盘水位<span>近 60 个交易日 · 每 15 秒检查</span></h2>
+      <div class="indicators" id="markets"></div>
+    </section>
+    <section class="panel tone">
+      <h2 data-icon="report">AI 宏观定调<b class="badge" id="regime" hidden></b>
+        <button class="icon" id="refreshTone" aria-label="刷新宏观分析" title="刷新宏观分析" data-icon="refresh" disabled></button>
+      </h2>
+      <div id="toneBody"></div>
+      <small id="toneStatus" role="status"></small>
     </section>
   </div>
-  <section class="panel">
-    <h2 data-icon="calendar">宏观与财报日历<span>未来 14 天</span></h2>
+  <section class="panel schedule">
+    <h2 data-icon="calendar">宏观与财报日历<span>未来 14 天 · 美东时间</span></h2>
     <div class="calendar-days" id="calendarDays"></div>
-    <p class="quiet">尚未接入经济数据发布日程和公司财报日程</p>
+    <div class="event-filter">
+      <button id="allDates" aria-pressed="true">全部日期</button>
+      <span><i class="dot macro"></i>宏观</span><span><i class="dot earnings"></i>财报</span>
+    </div>
+    <div id="events" aria-live="polite"></div>
+    <div id="calendarNote"></div>
   </section>
 </div>
 <div class="page" id="headlines" role="main" aria-label="情报新闻" hidden>
@@ -136,8 +149,21 @@
 </div>
 <div class="page" id="settings" role="main" aria-label="全局设置" hidden>
   <h1>全局设置</h1>
-  <section class="panel"><h2 data-icon="model">模型与接口配置</h2><p>模型选择与 API 密钥管理将在这里提供。</p></section>
-  <section class="panel"><h2 data-icon="database">数据源配置</h2><p>预留 SEC 公司披露与 FRED 宏观数据接口。</p></section>
+  <section class="panel"><h2 data-icon="model">模型与接口配置</h2><p id="modelHelp">宏观定调与个股投研共用 TradingAgents 和 DeepSeek Flash。请在本机 .env 配置 DeepSeek API Key。</p>
+    <form id="modelKeyForm" hidden>
+      <label>DeepSeek API Key<input type="password" required autocomplete="off" spellcheck="false" maxlength="203" placeholder="Windows 加密保存" id="modelKey"></label>
+      <button class="outline">保存到本机</button>
+    </form></section>
+  <section class="panel"><h2 data-icon="database">数据源配置</h2>
+    <form id="fredForm">
+      <label>FRED API Key<input type="password" autocomplete="off" spellcheck="false" maxlength="32" id="fredKey" placeholder="未设置 · 使用公开通道"></label>
+      <button class="outline" id="testFred" type="button">测试连接</button>
+      <button class="outline" type="submit">保存</button>
+      <button class="outline" type="button" id="clearFred" hidden>清除</button>
+    </form>
+    <p id="fredHelp">未填写时自动使用 FRED 公开通道，填写免费 Key 后可解锁完整官方发布日程。</p>
+    <small id="fredStatus" role="status"></small>
+  </section>
   <section class="panel"><h2 data-icon="colors">界面与涨跌色偏好</h2>
     <div class="preferences">
       <button id="prefTheme" class="outline"></button>

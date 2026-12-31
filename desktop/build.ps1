@@ -30,8 +30,8 @@ Copy-Item "$cache\lib\net462\Microsoft.Web.WebView2.*.dll","$cache\runtimes\win-
 Copy-Item "$cache\LICENSE.txt","$cache\NOTICE.txt","$cache\node-LICENSE.txt" "$app\licenses"
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /utf8output /target:winexe /platform:x64 /codepage:65001 /win32icon:dist\TradingAgent.ico "/out:$build\TradingAgent.exe" "/r:$build\Microsoft.Web.WebView2.Core.dll" "/r:$build\Microsoft.Web.WebView2.WinForms.dll" desktop\TradingAgent.cs
 if ($LASTEXITCODE) { throw '启动器编译失败' }
-Copy-Item $node,server.mjs,analysis.mjs,public-data.mjs,desktop\main.mjs $app
-Copy-Item public\app.js,public\style.css,public\tesla.svg,public\nvidia.svg,public\spacex.svg,public\spcx.png,desktop\logo.svg "$app\public"
+Copy-Item $node,server.mjs,analysis.mjs,macro.mjs,calendar.mjs,public-data.mjs,desktop\main.mjs $app
+Copy-Item public\app.js,public\macro.js,public\style.css,public\tesla.svg,public\nvidia.svg,public\spacex.svg,public\spcx.png,desktop\logo.svg "$app\public"
 $html = (Get-Content public\index.html -Raw -Encoding utf8).Replace('TradingAgents','TradingAgent').Replace('<html lang="zh-CN">','<html lang="zh-CN" data-desktop>')
 $html | Set-Content "$app\public\index.html" -Encoding utf8NoBOM
 Copy-Item "$cli\package.json","$cli\LICENSE" "$app\cli"

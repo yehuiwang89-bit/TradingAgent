@@ -52,17 +52,68 @@ function reportFrom(task, result, data) {
   return report;
 }
 
-class AnalysisError extends Error {}
+export class AnalysisError extends Error {}
+
+function modelConfig(envFile, command, guest, guestKey) {
+  let keys;
+  if (guest) {
+    if (typeof guestKey !== 'string' || !/^sk-[a-zA-Z0-9_-]{12,200}$/.test(guestKey.trim()))
+      throw new AnalysisError('请输入你自己的 DeepSeek API Key。');
+    keys = {DEEPSEEK_API_KEY:guestKey.trim()};
+  } else {
+    try { keys = parseEnv(readFileSync(envFile,'utf8')); }
+    catch { throw new AnalysisError('请从 .env.example 创建项目根目录的 .env 文件。'); }
+  }
+  if (!keys.DEEPSEEK_API_KEY?.trim())
+    throw new AnalysisError('请在项目根目录 .env 中填写 DEEPSEEK_API_KEY，保存后重试。');
+  const cli = command ?? cliCommand();
+  if (!cli) throw new AnalysisError('未找到 tradingagents，请检查全局安装和 PATH。');
+  const env = {
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE,
+    HOME: process.env.HOME, TEMP: process.env.TEMP, TMP: process.env.TMP, APPDATA: process.env.APPDATA,
+    LOCALAPPDATA: process.env.LOCALAPPDATA, TRADINGAGENTS_NO_UPDATE_CHECK:'1', TRADINGAGENTS_SYNC:'off',
+    TRADINGAGENTS_HOME:join(homedir(), '.tauric', 'tradingagents-dashboard'),
+    DEEPSEEK_API_KEY: keys.DEEPSEEK_API_KEY.trim(), TAURIC_API_KEY: keys.TAURIC_API_KEY?.trim() || undefined
+  };
+  return {cli, env};
+}
+
+async function withProfile(dir, guest, env, callback) {
+  if (!guest) return callback(undefined);
+  // Separate CLI settings, credentials, memory and working files for each guest run.
+  const home = await mkdtemp(join(dir,'.cli-'));
+  try {
+    for (const key of ['HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','TRADINGAGENTS_HOME'])
+      env[key] = home;
+    return await callback(home);
+  } finally {
+    delete env.DEEPSEEK_API_KEY;
+    await rm(home,{recursive:true,force:true,maxRetries:3});
+  }
+}
+
+export async function analyzeMacro(dir, options, key, prompt) {
+  const {cli, env} = modelConfig(options?.envFile ?? new URL('.env',import.meta.url), options?.command, options?.guest, key);
+  const result = await withProfile(dir, true, env, cwd=>invokeModel({tools:0},cli,env,prompt,cwd));
+  return result.answer;
+}
 
 async function run(task, dir, command, env, collect, cwd) {
   const data = await collect(task);
   task.stage = '正在调用 TradingAgents';
   task.publicSources = data.sources.length;
+  const result = await invokeModel(task,command,env,promptFor(task,data),cwd);
+  await saveReport(task,dir,env,result,data);
+}
+
+async function invokeModel(task, command, env, prompt, cwd) {
   const [file, ...args] = command;
-  const child = spawn(file, [...args, '--model', model, '--limit', 'question.time=15m', '-p', promptFor(task,data), '--json'], {
+  const child = spawn(file, [...args, '--model', model, '--limit', 'question.time=15m', '-p', prompt, '--json'], {
     env, cwd, windowsHide:true, stdio:['ignore','pipe','pipe']
   });
-  let result, failed, timedOut = false;
+  /** @type {{answer:string, sources?:object[], missingCitations?:string[]} | undefined} */
+  let result;
+  let failed, timedOut = false;
   const timer = setTimeout(() => { timedOut = true; child.kill(); }, 16 * 60_000);
   const lines = createInterface({input:child.stdout, crlfDelay:Infinity});
   // Never forward stderr, reasoning or tool arguments to the browser.
@@ -93,6 +144,10 @@ async function run(task, dir, command, env, collect, cwd) {
   if (timedOut || code === 3) throw new AnalysisError('分析超时或达到 CLI 限制，未保存不完整结果。');
   if (code !== 0 || typeof result?.answer !== 'string' || !result.answer.trim())
     throw new AnalysisError(failed || 'TradingAgents 未返回有效报告，请检查 CLI、网络与 API 配置。');
+  return result;
+}
+
+async function saveReport(task, dir, env, result, data) {
   task.stage = '正在保存报告';
   const json = JSON.stringify(reportFrom(task, result, data), null, 2);
   if ([env.DEEPSEEK_API_KEY, env.TAURIC_API_KEY].some(key => key && json.includes(key)))
@@ -111,45 +166,18 @@ async function run(task, dir, command, env, collect, cwd) {
 }
 
 // One local analysis at a time. Only the most recent task is held in memory.
-export function analysisTasks(dir, {envFile = new URL('.env', import.meta.url), command, collect = publicData, guest = false} = {}) {
+export function analysisTasks(dir, {envFile = new URL('.env', import.meta.url), command = undefined, collect = publicData, guest = false} = {}) {
   let current = null;
   return {
     get: () => current,
     start(symbol, date, send, guestKey) {
       if (current?.status === 'running') return send(409, {error:'已有任务正在分析，请等待完成。'});
-      let keys;
-      if (guest) {
-        if (typeof guestKey !== 'string' || !/^sk-[a-zA-Z0-9_-]{12,200}$/.test(guestKey.trim()))
-          return send(400, {error:'请输入你自己的 DeepSeek API Key。'});
-        keys = {DEEPSEEK_API_KEY:guestKey.trim()};
-      } else {
-        try { keys = parseEnv(readFileSync(envFile,'utf8')); }
-        catch { return send(400, {error:'请从 .env.example 创建项目根目录的 .env 文件。'}); }
-      }
-      if (!keys.DEEPSEEK_API_KEY?.trim())
-        return send(400, {error:'请在项目根目录 .env 中填写 DEEPSEEK_API_KEY，保存后重试。'});
-      const cli = command ?? cliCommand();
-      if (!cli) return send(503, {error:'未找到 tradingagents，请检查全局安装和 PATH。'});
-      const env = {
-        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE,
-        HOME: process.env.HOME, TEMP: process.env.TEMP, TMP: process.env.TMP, APPDATA: process.env.APPDATA,
-        LOCALAPPDATA: process.env.LOCALAPPDATA, TRADINGAGENTS_NO_UPDATE_CHECK:'1', TRADINGAGENTS_SYNC:'off',
-        TRADINGAGENTS_HOME:join(homedir(), '.tauric', 'tradingagents-dashboard'),
-        DEEPSEEK_API_KEY: keys.DEEPSEEK_API_KEY.trim(), TAURIC_API_KEY: keys.TAURIC_API_KEY?.trim() || undefined
-      };
-      const task = current = {id:randomUUID(), symbol, date, status:'running', stage:'正在读取公开行情、财报和新闻', startedAt:Date.now(), tools:0};
+      let cli, env;
+      try { ({cli, env} = modelConfig(envFile, command, guest, guestKey)); }
+      catch (error) { return send(error.message.includes('未找到') ? 503 : 400, {error:error.message}); }
+      const task = current = {id:randomUUID(), symbol, date, status:'running', stage:'正在读取公开行情、财报和新闻', startedAt:Date.now(), tools:0, error:undefined};
       async function execute() {
-        if (!guest) return run(task,dir,cli,env,collect);
-        // Separate CLI settings, credentials, memory and working files for each guest run.
-        const home = await mkdtemp(join(dir,'.cli-'));
-        try {
-          for (const key of ['HOME','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','TRADINGAGENTS_HOME'])
-            env[key] = home;
-          await run(task,dir,cli,env,collect,home);
-        } finally {
-          delete env.DEEPSEEK_API_KEY;
-          await rm(home,{recursive:true,force:true,maxRetries:3});
-        }
+        return withProfile(dir,guest,env,cwd=>run(task,dir,cli,env,collect,cwd));
       }
       execute().then(() => {
         task.status = 'completed';

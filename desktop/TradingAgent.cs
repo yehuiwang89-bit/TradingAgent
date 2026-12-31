@@ -95,7 +95,7 @@ sealed class TradingAgent : Form {
                 var request = e.Request;
                 if (!request.Uri.StartsWith(origin,StringComparison.Ordinal)) return;
                 request.Headers.SetHeader("X-Desktop-Token",token);
-                if (request.Uri == origin+"api/tasks" && request.Method=="POST" &&
+                if ((request.Uri == origin+"api/tasks" || request.Uri == origin+"api/macro/analysis") && request.Method=="POST" &&
                     request.Headers.Contains("X-Use-Saved-Key") && saved.Length > 0)
                     request.Headers.SetHeader("X-Desktop-Key",saved);
             };
