@@ -4,6 +4,13 @@ const desktop = document.documentElement.hasAttribute('data-desktop') && window.
 let hasSavedKey = false;
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
 const paths = {
+  candles:'M5 5v4m0 8v3M3 9h4v8H3zM12 2v3m0 8v4M10 5h4v8h-4zM19 7v4m0 7v4m-2-11h4v7h-4z',
+  globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c6 5 6 15 0 20-6-5-6-15 0-20Z',
+  compare:'M12 3v18M3 6h5v12H3zM16 9h5v9h-5z',
+  settings:'M9.5 4 10 2h4l.5 2 2 1.2 2.1-.6 2 3.5-1.5 1.6v4.6l1.5 1.6-2 3.5-2.1-.6-2 1.2-.5 2h-4l-.5-2-2-1.2-2.1.6-2-3.5 1.5-1.6V9.7L3.4 8.1l2-3.5 2.1.6zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
+  model:'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
+  database:'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
+  colors:'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20v20',
   trash:'M3 6h18M9 6V3h6v3M5 6l1 14q0 1 1 1h10q1 0 1-1l1-14M10 10v7m4-7v7',
   menu:'M3 6h18M3 12h18M3 18h18', close:'M6 6l12 12M6 18 18 6',
   plus:'M12 5v14M5 12h14', right:'M9 6l6 6-6 6', down:'M6 9l6 6 6-6',
@@ -39,6 +46,7 @@ function setTheme(dark) {
   activeChart?.retint();
   $('#theme').innerHTML = icon(dark ? 'sun':'moon');
   $('#theme').title = $('#theme').ariaLabel = dark ? '切换浅色模式':'切换深色模式';
+  $('#prefTheme').textContent = $('#theme').title;
   localStorage.theme = dark ? 'dark':'light';
 }
 setTheme(localStorage.theme !== 'light');
@@ -51,6 +59,7 @@ function marketColors(redUp) {
   document.documentElement.classList.toggle('red-up', redUp);
   toggle.ariaPressed = String(redUp);
   toggle.title = redUp ? '红涨绿跌，点击切换为绿涨红跌' : '绿涨红跌，点击切换为红涨绿跌';
+  $('#prefColors').textContent = redUp ? '切换为绿涨红跌' : '切换为红涨绿跌';
   localStorage.marketColors = redUp ? 'red-up' : 'green-up';
   activeChart?.retint();
 }
@@ -58,6 +67,77 @@ marketColors(localStorage.marketColors === 'red-up');
 $('#colors').onclick = () => {
   marketColors(localStorage.marketColors !== 'red-up');
   if (desktop) desktop.postMessage(localStorage.marketColors);
+};
+$('#prefTheme').onclick = () => $('#theme').click();
+$('#prefColors').onclick = () => $('#colors').click();
+
+const pageButtons = document.querySelectorAll('#rail [aria-controls]');
+function showPage(id) {
+  sidebar(false);
+  hideCitation();
+  for (const button of pageButtons) {
+    if (button.getAttribute('aria-controls')===id) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  }
+  // Keep the chart at its original size to retain zoom and scroll between pages.
+  const away = id !== 'research';
+  document.body.classList.toggle('away',away);
+  $('aside').inert = $('#research').inert = away;
+  for (const page of document.querySelectorAll('.page')) page.toggleAttribute('hidden',page.id!==id);
+  if (id==='macro') renderCalendar();
+  if (id==='compare') renderPeers();
+}
+for (const button of pageButtons) {
+  button.addEventListener('click',()=>showPage(button.getAttribute('aria-controls')));
+}
+function renderCalendar() {
+  const today = new Date();
+  $('#calendarDays').innerHTML = Array.from({length:14},(_,offset)=>{
+    const day = new Date(today);
+    day.setDate(today.getDate()+offset);
+    return `<div><span>周${'日一二三四五六'[day.getDay()]}</span><b>${day.getMonth()+1}/${day.getDate()}</b></div>`;
+  }).join('');
+}
+for (const filter of document.querySelectorAll('.news-filters button')) {
+  filter.addEventListener('click',()=>{
+    $('.news-filters [aria-pressed=true]').ariaPressed = 'false';
+    filter.ariaPressed = 'true';
+    $('#newsEmpty').textContent = filter.textContent==='全部' ? '尚未接入自选标的新闻与公告' :
+      `尚未接入「${filter.textContent}」情报`;
+  });
+}
+
+const peers = new Set();
+function renderPeers() {
+  const values = [...peers];
+  const input = $('#peerTicker');
+  const choices = new Set(list.map(r=>r.symbol.toUpperCase()));
+  $('#tickers').innerHTML = [...choices].filter(s=>!peers.has(s)).map(s=>`<option value="${escape(s)}"></option>`).join('');
+  input.disabled = $('#peerForm button').disabled = peers.size>=4;
+  $('#chosenPeers').innerHTML = values.map(s=>`<button type="button" aria-label="移除 ${s}">${logo(s)}${s}${icon('close')}</button>`).join('');
+  $('#chosenPeers').querySelectorAll('button').forEach((button,i)=>{
+    button.onclick = () => { peers.delete(values[i]); renderPeers(); input.focus(); };
+  });
+  $('#peerStatus').textContent = peers.size<2 ? '至少选择两家公司进行对比。' :
+    `已选 ${peers.size} / 4 家公司，财务与估值数据尚未接入。`;
+  $('#peerHead').innerHTML = '<tr><th>指标</th>'+values.map(s=>`<th>${s}</th>`).join('')+'</tr>';
+  $('#peerBody').innerHTML = ['财务增速','盈利能力','估值'].map(name=>
+    `<tr><th scope="row">${name}</th>${'<td>—</td>'.repeat(values.length)}</tr>`).join('');
+}
+$('#peerForm').onsubmit = e=>{
+  e.preventDefault();
+  const input = $('#peerTicker');
+  const symbol = input.value.trim().toUpperCase();
+  if (peers.size>=4 || !/^[A-Z0-9][A-Z0-9.-]{0,14}$/.test(symbol)) return;
+  if (peers.has(symbol)) {
+    $('#peerStatus').textContent = symbol+' 已在对比列表中。';
+    input.select();
+    return;
+  }
+  peers.add(symbol);
+  input.value = '';
+  renderPeers();
+  if (!input.disabled) input.focus();
 };
 function sidebar(open) {
   document.body.classList.toggle('show-side', open);
@@ -133,6 +213,7 @@ $('#create').onclick = () => {
       const result = await request;
       if (remember && typeof payload.apiKey==='string') desktop.postMessage('save:' + payload.apiKey.trim());
       $('#modal').close();
+      if (document.body.classList.contains('away')) showPage('research');
       $('main').scrollTop = 0;
       followTask(result);
     } catch (err) {
@@ -337,6 +418,7 @@ async function refresh() {
   reportActions(false);
   try {
     list = await api('/api/reports');
+    if (!$('#compare').hidden) renderPeers();
     for (const item of list) item.ratingCode = ratingOf(item);
     if ($('#rating').value) await filterList();
     if (list.length) await openReport(list.find(r => r.filename === selected)?.filename || list[0].filename);
