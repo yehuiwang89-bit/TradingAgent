@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { analyzeMacro, AnalysisError } from './analysis.mjs';
 import { loadCalendar, calendarWindow, watchSymbols } from './calendar.mjs';
+import { bitcoin, equitySession } from './market-live.mjs';
 
 const eastern = new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'});
 const day = () => eastern.format(new Date());
@@ -116,8 +117,16 @@ const markets=[
   {id:'E9',east:'UDI',name:'美元指数',fallback:'DTWEXBGS'}
 ];
 export const vixMood = value=>value<15?'平静':value<20?'正常':value<=30?'警惕':'恐慌';
-const eastURL='https://push2.eastmoney.com/api/qt/ulist.np/get?secids=100.SPX,100.NDX,100.UDI&fltt=2&fields=f2,f3,f12,f14,f18,f124';
+const eastFeed=codes=>'https://push2.eastmoney.com/api/qt/ulist.np/get?secids='+codes+'&fltt=2&fields=f2,f3,f12,f13,f14,f18,f124';
+const eastURL=eastFeed('100.SPX,100.NDX,100.UDI');
 const naverURL='https://polling.finance.naver.com/api/realtime/worldstock/index/.INX,.IXIC,.VIX';
+const futures=[
+  {id:'ES',market:103,east:'ES00Y',name:'小型标普当月连续'},
+  {id:'NQ',market:103,east:'NQ00Y',name:'小型纳指当月连续'},
+  {id:'GC',market:101,east:'GC00Y',name:'COMEX黄金'},
+  {id:'CL',market:102,east:'CL00Y',name:'NYMEX原油'}
+];
+const futuresURL=eastFeed(futures.map(s=>s.market+'.'+s.east).join(','));
 const historyTTL=20*60_000;
 const spotTTL=12_000;
 
@@ -138,10 +147,11 @@ async function primaryHistory(spec,today,request) {
       return {date:[year,month,date].join('-'),value};
     });
   } else {
-    const url='https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=100.'+spec.east+
+    const market=spec.market??100;
+    const url='https://push2his.eastmoney.com/api/qt/stock/kline/get?secid='+market+'.'+spec.east+
       '&klt=101&fqt=0&lmt=252&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57';
     const {data}=await (await publicRequest(url,request)).json();
-    if (data?.market!==100 || data.code!==spec.east || data.name!==spec.name) throw new Error('行情标的异常');
+    if (data?.market!==market || data.code!==spec.east || data.name!==spec.name) throw new Error('行情标的异常');
     rows=data.klines.map(line=>{
       const [date,,value]=line.split(',');
       return {date,value};
@@ -155,7 +165,8 @@ async function primaryHistory(spec,today,request) {
 
 function snapshot(spec,naver,east,today) {
   const n=Array.isArray(naver?.datas) && naver.datas.find(q=>spec.naver && q?.reutersCode===spec.naver);
-  const e=Array.isArray(east?.data?.diff) && east.data.diff.find(q=>spec.east && q?.f12===spec.east && q.f14===spec.name);
+  const e=Array.isArray(east?.data?.diff) && east.data.diff.find(q=>spec.east && q?.f12===spec.east &&
+    q.f14===spec.name && (!spec.market || q.f13===spec.market));
   const quotes=[];
   if (n && n.compareToPreviousClosePriceRaw!=null && n.compareToPreviousClosePriceRaw!=='') {
     const value=Number(n.closePriceRaw);
@@ -189,8 +200,10 @@ export async function marketMetric(spec,today,request,quote,old,force=false) {
       if (old?.history?.length>=60 && old.source!=='DTWEXBGS' && quote &&
           Date.parse(today)-Date.parse(old.date)<7*86400000) {
         ({history,historySource,historyAt}=old);
-      } else if (id==='E9' && quote) {
+      } else if ((id==='E9' || spec.market) && quote) {
         history=[];
+      } else if (!fallback) {
+        throw new Error('没有对应的期货日线');
       } else {
         if (old?.source==='UDI' && Date.parse(today)-Date.parse(old.date)<7*86400000)
           throw new Error('保留较新的 DXY 缓存');
@@ -209,7 +222,7 @@ export async function marketMetric(spec,today,request,quote,old,force=false) {
   let provider=historySource,asOf,closed,delay;
   let previous=history.at(-2)?.value;
   if (quote && source!=='DTWEXBGS') {
-    const date=eastern.format(new Date(quote.time));
+    const date=spec.market?tradeDay(quote.time):eastern.format(new Date(quote.time));
     if ((!history.length || date>=history.at(-1).date) && date<=today) {
       if (old?.asOf && Date.parse(old.asOf)>quote.time) throw new Error('行情时间回退');
       history=[...history.filter(p=>p.date<date),{date,value:quote.value}];
@@ -217,7 +230,7 @@ export async function marketMetric(spec,today,request,quote,old,force=false) {
       asOf=new Date(quote.time).toISOString();
     }
   }
-  if (!asOf && reusable && old.asOf) throw new Error('保留上次行情时间');
+  if (!asOf && old?.asOf && (reusable || (spec.market && old.date>=history.at(-1)?.date))) throw new Error('保留上次行情时间');
   if (!history.length || !previous) throw new AnalysisError('报价缺少前收盘');
   const recent=history.slice(-60).map(p=>p.value);
   const {date,value}=history.at(-1);
@@ -228,6 +241,9 @@ export async function marketMetric(spec,today,request,quote,old,force=false) {
     mood:id==='E8'?vixMood(value):undefined,
     history:history.slice(-252).map(p=>({date:p.date,value:round(p.value)})),updatedAt:now};
 }
+
+// Globex evening trading starts at 18:00 ET for the next trade date.
+const tradeDay=time=>eastern.format(new Date(time+6*3600000));
 
 // Keep percentages, percentage points and index levels separate in the model input.
 export function evidence(indicators) {
@@ -327,6 +343,48 @@ export function macroService(reportDir, options, readReports) {
   }
   const coreFile='core-v2.json';
   const marketFile=id=>'market-'+id+'.json';
+  async function refreshLevel(id,load) {
+    const file=marketFile(id);
+    const old=await read(file);
+    try {
+      const level=await load(old);
+      if (!old || old.historyAt!==level.historyAt || old.asOf!==level.asOf || old.value!==level.value ||
+          old.source!==level.source || old.provider!==level.provider || old.delta!==level.delta ||
+          old.closed!==level.closed) await save(file,level);
+      return level;
+    } catch {
+      return old?.provider?{...old,stale:true}:{id,value:null,stale:true};
+    }
+  }
+  let lastAssets;
+  async function crossAssets(force) {
+    if (!force && lastAssets && Date.now()-lastAssets.checked<spotTTL) return lastAssets.levels;
+    return single('assets',async()=>{
+      const today=tradeDay(Date.now());
+      const feed=publicRequest(futuresURL,request).then(r=>r.json()).catch(()=>null);
+      const levels=await Promise.all([
+        ...futures.map(spec=>refreshLevel(spec.id,async old=>{
+          const quote=snapshot(spec,null,await feed,today);
+          return marketMetric(spec,today,request,quote,old,force);
+        })),
+        refreshLevel('BTC',async old=>{
+          try { return await bitcoin(request,old,force); }
+          catch (error) {
+            if (old?.asOf) throw error;
+            if (!force && old?.source==='CBBTCUSD' && Date.now()-Date.parse(old.historyAt)<historyTTL) return old;
+            const {rows}=await series('CBBTCUSD','',day(),request);
+            const history=rows.filter(p=>p.value>0).slice(-252);
+            if (history.length<2) throw error;
+            const {date,value}=history.at(-1),previous=history.at(-2).value;
+            return {id:'BTC',source:'CBBTCUSD',provider:'FRED',historySource:'FRED',history,
+              historyAt:new Date().toISOString(),date,value,delta:value-previous,changePct:100*(value/previous-1)};
+          }
+        })
+      ]);
+      lastAssets={levels,checked:Date.now()};
+      return levels;
+    });
+  }
   let latest,naverFeed,naverDue=0;
   async function marketData(today,force) {
     if (!force && latest && Date.now()-latest.checked<spotTTL) return latest.levels;
@@ -341,19 +399,8 @@ export function macroService(reportDir, options, readReports) {
         naverFeed=naver;
         naverDue=Date.now()+Math.min(90000,Number(naver.pollingInterval)||spotTTL);
       }
-      const levels=await Promise.all(markets.map(async spec=>{
-        const file=marketFile(spec.id);
-        const old=await read(file);
-        try {
-          const quote=snapshot(spec,naver,east,today);
-          const level=await marketMetric(spec,today,request,quote,old,force);
-          if (!old || old.historyAt!==level.historyAt || old.asOf!==level.asOf || old.value!==level.value ||
-              old.source!==level.source || old.delta!==level.delta || old.closed!==level.closed) await save(file,level);
-          return level;
-        } catch {
-          return old?.provider?{...old,stale:true}:{id:spec.id,value:null,stale:true};
-        }
-      }));
+      const levels=await Promise.all(markets.map(spec=>refreshLevel(spec.id,old=>
+        marketMetric(spec,today,request,snapshot(spec,naver,east,today),old,force))));
       latest={levels,checked:Date.now()};
       return levels;
     });
@@ -413,6 +460,7 @@ export function macroService(reportDir, options, readReports) {
     });
   }
   return async (path,body,savedKey)=>{
+    if (path==='/api/macro/assets') return {levels:await crossAssets(body.force===true),session:equitySession()};
     if (path==='/api/macro/markets') return {levels:await marketData(day(),false)};
     const name='fred.local';
     const key=(await read(name,config))?.key || '';

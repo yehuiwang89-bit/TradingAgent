@@ -22,7 +22,7 @@ cd "C:\Users\31275\Desktop\c\vscodevibe\tradingagent"
 npm start
 ```
 
-打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。服务仅监听本机。按 Ctrl+C 停止。如果该端口已被占用，在 PowerShell 中先执行 `$env:PORT = "8766"`，再运行 `npm start` 并打开相应端口。
+打开 [http://127.0.0.1:8767](http://127.0.0.1:8767)。服务仅监听本机。按 Ctrl+C 停止。如果该端口已被占用，在 PowerShell 中先执行 `$env:PORT = "8766"`，再运行 `npm start` 并打开相应端口。
 
 浏览历史报告只读取本地文件。点击「开始分析」才会启动 CLI 并产生网络请求，可能消耗模型额度。前端无需构建。`npm test` 使用离线测试进程和临时报告目录，不读取真实密钥。
 
@@ -37,8 +37,8 @@ npm start
 
 ```powershell
 $body = @{ symbol = "TSLA"; date = (Get-Date -Format "yyyy-MM-dd") } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8765/api/tasks" -ContentType "application/json" -Body $body
-Invoke-RestMethod "http://127.0.0.1:8765/api/tasks/current"
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8767/api/tasks" -ContentType "application/json" -Body $body
+Invoke-RestMethod "http://127.0.0.1:8767/api/tasks/current"
 ```
 
 ## 本机 CLI
@@ -96,3 +96,27 @@ Invoke-RestMethod "http://127.0.0.1:8765/api/tasks/current"
 | `GET /api/tasks/current` | 当前或最近一项任务，状态为 running、completed 或 failed。完成后附 filename，失败时附安全提示。服务重启后任务状态清空，已保存报告保留 |
 
 Tesla、NVIDIA 和 SpaceX 侧栏图标来自 [Simple Icons](https://github.com/simple-icons/simple-icons)，SPCX 详情页使用 [Financial Modeling Prep 的 SpaceX 股票标志](https://financialmodelingprep.com/image-stock/SPCX.png)。商标归相应权利人所有。
+
+## 宏观经济与跨市场行情
+
+打开「宏观经济」后，页面在前台每 15 秒检查行情。免费接口可能延迟，卡片下方显示上游实际报价时间（美东时间）。行情和 AI 定调分开刷新，价格变化不会自动触发付费分析。美股倒计时按 [NYSE 常规交易日历](https://www.nyse.com/trade/hours-calendars) 计算，覆盖 2026–2029 年的节假日和提前收盘日，临时停市以交易所通知为准。倒计时不适用于期货和比特币。
+
+- 标普 500、纳斯达克 100、COMEX 黄金和 NYMEX WTI 原油均为东方财富连续期货报价。涨跌幅按前结算价计算，仅有日线时按前收盘计算。美东 18 点起的夜盘记入下一交易日。连续合约换月可能造成跳空。
+- 比特币使用 Coinbase BTC/USD 现货，备用 Bitstamp，日涨跌按同一交易所的 UTC 前收计算。Windows 如已开启本机回环代理，交易所公开请求会使用它，无需提供交易所密钥。交易所不可用时保留上次成交，首次加载无缓存时可回退至 FRED CBBTCUSD 日线。
+- 点击任意行情可查看历史趋势、数据来源与 TradingView 链接。五项新增行情独立展示，不改变 AI 宏观定调原有的 E1–E9 证据口径。
+
+## 情报新闻与 Gemini 同步
+
+同步助手 1.2.0 可在指定 Gemini 对话开启「每日自动同步 · 22:20」。保持 Chrome 运行且已登录即可，无需常驻看板。看板关闭时暂存在扩展中，打开新版看板后自动补传，按日期和正文去重。详见[重试机制和使用说明](browser-extension/README.md#每日自动同步)。
+
+启动本机服务后，从「全局设置」复制同步地址。浏览器扩展按 [加载说明](browser-extension/README.md) 安装，也可在「情报新闻」点击加号粘贴原文。网页服务端口由 `PORT` 指定，桌面端由 `TRADINGAGENT_PORT` 指定，默认均为 8767。桌面端端口被占用时自动选择空闲端口，请核对插件地址。
+
+升级后运行 `npm ci` 并重启服务，在扩展页重新加载同步助手。插件按研报日期归档。可直接获取的 PDF 附件按原始字节保存，独立画布和普通回复分别按页面打印样式或正文生成 PDF。打印需要本机 Chrome 或 Edge，使用隔离的无头浏览器，不加载原网页脚本和外部资源。PDF 与每个版本的 JSON 同名保存，仅在本地处理。
+
+新闻模块复用现有 DeepSeek Flash 配置，调用 JSON 接口拆解正文、引用和本机自选代码。归档位于 `reports/news_briefs/`，Windows 桌面端位于 `%LOCALAPPDATA%\TradingAgent\reports\news_briefs\`。原文、来源和结构化结果按日期保留各版本，均为本机明文文件。只向可信的本机页面和扩展开放使用环境。访客分享不提供新闻服务。
+
+- `GET /api/news/health` 返回服务状态与版本。
+- `POST /api/news/import` 接收 JSON，包含 `source`、`pageUrl`、`capturedAt`、`reportDate`、`rawMarkdown`、`citations`（每项包含 `title`、`url`）。扩展同步还会发送 `pdf` 对象，`kind` 可选 `original`（`content` 为 Base64）、`canvas`（`content` 为 HTML）、`text`（使用同步正文）。默认返回完整结果。加 `?async=1` 则先保存原文，返回 202 和 `id`，通过 `GET /api/news/status?id=...` 获取进度和条数。
+- `GET /api/news/dates` 按日期降序返回列表，`?sync=1` 另含最后一次导入的日期、时间及处理状态。
+- `GET /api/news/latest` 返回最近报告日期的最新版本，`GET /api/news/by-date?date=YYYY-MM-DD` 返回指定日期的最新版本。
+- `DELETE /api/news/by-date?date=YYYY-MM-DD` 删除指定日期的所有版本。

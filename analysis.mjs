@@ -54,7 +54,7 @@ function reportFrom(task, result, data) {
 
 export class AnalysisError extends Error {}
 
-function modelConfig(envFile, command, guest, guestKey) {
+function modelKeys(envFile, guest, guestKey) {
   let keys;
   if (guest) {
     if (typeof guestKey !== 'string' || !/^sk-[a-zA-Z0-9_-]{12,200}$/.test(guestKey.trim()))
@@ -66,6 +66,27 @@ function modelConfig(envFile, command, guest, guestKey) {
   }
   if (!keys.DEEPSEEK_API_KEY?.trim())
     throw new AnalysisError('请在项目根目录 .env 中填写 DEEPSEEK_API_KEY，保存后重试。');
+  return keys;
+}
+
+// A single JSON completion keeps imported text out of CLI arguments and tool execution.
+export async function newsCompletion(options, prompt, input) {
+  const keys = modelKeys(options?.envFile ?? new URL('.env',import.meta.url), options?.guest, options?.newsKey?.());
+  const response = await fetch('https://api.deepseek.com/chat/completions', {
+    method:'POST', redirect:'error', signal:AbortSignal.timeout(90000),
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+keys.DEEPSEEK_API_KEY.trim()},
+    body:JSON.stringify({
+      model:model.split('/')[1], response_format:{type:'json_object'}, thinking:{type:'disabled'},
+      max_tokens:8192, messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(input)}]
+    })
+  });
+  if (!response.ok) throw new AnalysisError('DeepSeek 请求未完成');
+  const result = await response.json();
+  return JSON.parse(result.choices[0].message.content);
+}
+
+function modelConfig(envFile, command, guest, guestKey) {
+  const keys = modelKeys(envFile, guest, guestKey);
   const cli = command ?? cliCommand();
   if (!cli) throw new AnalysisError('未找到 tradingagents，请检查全局安装和 PATH。');
   const env = {

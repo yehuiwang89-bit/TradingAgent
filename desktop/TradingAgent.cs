@@ -69,6 +69,7 @@ sealed class TradingAgent : Form {
             start.EnvironmentVariables.Remove("DEEPSEEK_API_KEY");
             start.EnvironmentVariables.Remove("TAURIC_API_KEY");
             server = Process.Start(start);
+            server.StandardInput.WriteLine(saved);
             var line = await server.StandardOutput.ReadLineAsync();
             if (IsDisposed) return;
             if (line == null || !Regex.IsMatch(line, @"^\d{1,5} [0-9a-f]{64}$"))
@@ -85,7 +86,7 @@ sealed class TradingAgent : Form {
             web.NewWindowRequested += (s,e) => {
                 e.Handled = true;
                 Uri link;
-                if (e.IsUserInitiated && Uri.TryCreate(e.Uri,UriKind.Absolute,out link) && link.Scheme == "https") {
+                if (e.IsUserInitiated && Uri.TryCreate(e.Uri,UriKind.Absolute,out link) && (link.Scheme == "https" || link.Scheme == "http")) {
                     try { Process.Start(new ProcessStartInfo(link.AbsoluteUri) {UseShellExecute=true}); }
                     catch { MessageBox.Show("无法打开系统浏览器。",Text); }
                 }
@@ -111,11 +112,13 @@ sealed class TradingAgent : Form {
                     if (msg == "forget") {
                         File.Delete(keyFile);
                         saved = "";
+                        server.StandardInput.WriteLine(saved);
                     }
                     if (Regex.IsMatch(msg,@"^save:sk-[a-zA-Z0-9_-]{12,200}\z")) {
                         var bytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(msg.Substring(5)),null,DataProtectionScope.CurrentUser);
                         File.WriteAllBytes(keyFile,bytes);
                         saved = msg.Substring(5);
+                        server.StandardInput.WriteLine(saved);
                     }
                 } catch (Exception) { MessageBox.Show("本机操作失败，请检查文件权限后重试。",Text); }
                 if (msg=="ready" || msg=="forget" || msg.StartsWith("save:"))

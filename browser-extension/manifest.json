@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "TradingAgents 研报同步助手",
+  "version": "1.2.0",
+  "description": "将 Gemini 的选中文本或最新回复同步到本机 TradingAgents。",
+  "permissions": ["activeTab", "storage", "alarms"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "icons": {"16":"icon16.png","32":"icon32.png","48":"icon48.png","128":"icon128.png"},
+  "action": {"default_popup":"popup.html","default_title":"同步 Gemini 研报"},
+  "background": {"service_worker":"background.js"},
+  "content_scripts": [{
+    "matches":["https://gemini.google.com/*","https://*.scf.usercontent.goog/*"],
+    "all_frames":true,
+    "match_origin_as_fallback":true,
+    "js":["content.js"],
+    "run_at":"document_idle"
+  },{
+    "matches":["http://127.0.0.1/*","http://localhost/*"],
+    "js":["dashboard-ready.js"],
+    "run_at":"document_idle"
+  }]
+}

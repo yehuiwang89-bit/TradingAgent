@@ -11,19 +11,27 @@ const definitions = {
   E6:['标普 500','美国大型股的综合表现，涨跌幅相对前一个交易日收盘价计算。','SP:SPX'],
   E7:['纳斯达克','纳斯达克综合指数。涨跌幅相对前一个交易日收盘价计算。','NASDAQ:IXIC'],
   E8:['VIX 恐慌指数','标普 500 期权隐含的未来 30 天波动率预期。低于 15 为平静，15 至不足 20 为正常，20 至 30 为警惕，高于 30 为恐慌。','CBOE:VIX'],
-  E9:['美元指数','DXY 衡量美元相对一篮子主要货币的表现。','TVC:DXY']
+  E9:['美元指数','DXY 衡量美元相对一篮子主要货币的表现。','TVC:DXY'],
+  ES:['标普 500 期货','CME 小型标普 500 指数连续合约（ES），单位为指数点。','CME_MINI:ES1!'],
+  NQ:['纳指 100 期货','CME 小型纳斯达克 100 指数连续合约（NQ），跟踪纳斯达克 100 指数，与纳斯达克综合指数成分不同。','CME_MINI:NQ1!'],
+  GC:['黄金期货','COMEX 黄金连续合约（GC），以美元/金衡盎司计价。','COMEX:GC1!'],
+  CL:['WTI 原油期货','NYMEX 轻质低硫原油连续合约（CL），以美元/桶计价。','NYMEX:CL1!'],
+  BTC:['比特币','BTC/USD 现货，全天交易。日线和前收盘按 UTC 零点划分。','COINBASE:BTCUSD']
 };
+const assetUnits={ES:'ES',NQ:'NQ',GC:'美元/盎司',CL:'美元/桶',BTC:'BTC/USD'};
 const pointsText = v=>v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-const marketColor = m=>['E6','E7'].includes(m.id)?direction(m.changePct):'';
+const marketColor = m=>['E6','E7'].includes(m.id)||assetUnits[m.id]?direction(m.changePct):'';
 const pct = v=>v==null?'—':v.toFixed(2)+'%';
 const moveText = v=>v==null?'上期缺失':v===0?'持平':(v>0?'↑ ':'↓ ')+Math.abs(v).toFixed(2)+' 个百分点';
 const stamp = date=>new Date(date).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 const easternClock=new Intl.DateTimeFormat('zh-CN',{timeZone:'America/New_York',hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const easternDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'});
 function marketLabel(m) {
   if (m.stale) return '上次缓存';
   if (!m.asOf) return '日线';
   if (m.closed) return m.delay ? '收盘 · 延迟 '+m.delay+' 分钟' : '收盘';
   if (m.delay>0) return '延迟 '+m.delay+' 分钟';
+  if (m.id==='BTC') return Date.now()-Date.parse(m.asOf)<60000?'实时':'最近成交';
   if (Date.now()-Date.parse(m.asOf)>5*60000) return '最近报价';
   return m.delay===0?'实时':'最新报价';
 }
@@ -34,11 +42,15 @@ function metricInfo(m) {
     const source=m.provider+' · '+m.source+(m.history.length>1 && m.provider!==m.historySource?' / 日线 '+m.historySource:'');
     if (m.id==='E9') name=broad?'广义美元指数':'美元指数 DXY';
     const note=marketLabel(m);
+    const date=m.asOf?easternDate.format(new Date(m.asOf)):m.date;
     const at=m.asOf?' '+easternClock.format(new Date(m.asOf))+' ET':'';
-    definition+=` 报价时间为 ${m.date}${at}（${note}）。`;
+    if (assetUnits[m.id] && m.id!=='BTC') definition+=m.asOf?' 涨跌幅较前结算，夜盘归入下一交易日。连续合约换月时可能跳空。':' 日线涨跌幅较上一交易日收盘。';
+    if (m.id==='BTC' && m.provider==='Bitstamp') tv='BITSTAMP:BTCUSD';
+    if (m.source==='CBBTCUSD') definition='Coinbase 美元现货的 FRED 日线，涨跌幅较上一条日线。';
+    definition+=` 报价时间为 ${date}${at}（${note}）。`;
     const change=m.id==='E8' ? (m.delta>0?'+':'')+m.delta.toFixed(2)+' 点' : percent(m.changePct);
     if (broad) definition='DXY 暂不可用，显示美联储贸易加权广义美元指数（日线）。TradingView 链接打开 DXY，两者的货币篮子和基期不同。';
-    return {name,definition,tv,source,note,change,date:m.date+at,value:pointsText(m.value)};
+    return {name,definition,tv,source,note,change,date:date+at,value:pointsText(m.value)};
   }
   if (m.id==='E3' && m.upper==null) {
     name='有效利率';
@@ -126,29 +138,34 @@ function showMetric(m) {
   select(history.length-1);
 }
 
+function metricCard(m) {
+  if (m.value==null) return `<button class="metric" id="metric-${m.id}" disabled><span>${definitions[m.id][0]}</span>
+    <strong>—</strong><small>数据暂不可用，请刷新</small></button>`;
+  const i=metricInfo(m);
+  const mood=m.mood?`<b class="mood">${m.mood}</b>`:'';
+  const basis=assetUnits[m.id]?(m.asOf?(m.id==='BTC'?'较 UTC 前收':'较前结算'):'较前收'):i.comparison;
+  const comparison=basis?`<em>${basis}</em>`:'';
+  const unit=assetUnits[m.id]?`<small>${assetUnits[m.id]}</small>`:'';
+  const note=m.stale?'上次缓存':i.note;
+  const feed=i.tv?`<span class="feed">${escape(m.provider)} · ${escape(note)}</span>`:'';
+  return `<button class="metric" id="metric-${m.id}" aria-label="查看${i.name}历史明细">
+    <span class="metric-title">${i.name}${mood}${unit}</span><strong>${i.value}</strong>
+    <span class="metric-change"><b class="${marketColor(m)}">${i.change}</b>${comparison}</span>
+    ${trend(m)}<span class="metric-meta"><time>${i.date}</time>${feed || `<small>${note}</small>`}</span></button>`;
+}
 function renderIndicators(data,onlyMarkets=false) {
-  function card(m) {
-    if (m.value==null) return `<button class="metric" id="metric-${m.id}" disabled><span>${definitions[m.id][0]}</span>
-      <strong>—</strong><small>数据暂不可用，请刷新</small></button>`;
-    const i=metricInfo(m);
-    const mood=m.mood?`<b class="mood">${m.mood}</b>`:'';
-    const comparison=i.comparison?`<em>${i.comparison}</em>`:'';
-    const note=m.stale?'上次缓存':i.note;
-    const feed=i.tv?`<span class="feed">${escape(m.provider)} · ${escape(note)}</span>`:'';
-    return `<button class="metric" id="metric-${m.id}" aria-label="查看${i.name}历史明细">
-      <span class="metric-title">${i.name}${mood}</span><strong>${i.value}</strong>
-      <span class="metric-change"><b class="${marketColor(m)}">${i.change}</b>${comparison}</span>
-      ${trend(m)}<span class="metric-meta"><time>${i.date}</time>${feed || `<small>${note}</small>`}</span></button>`;
-  }
-  if (!onlyMarkets) $('#indicators').innerHTML=data.indicators.slice(0,5).map(card).join('');
+  if (!onlyMarkets) $('#indicators').innerHTML=data.indicators.slice(0,5).map(metricCard).join('');
+  if (!onlyMarkets) $('#markets').innerHTML=data.indicators.slice(5).map(metricCard).join('');
+  updateMetrics(data.indicators.slice(onlyMarkets?5:0),onlyMarkets);
+}
+function updateMetrics(levels,refresh) {
   // Keep the button nodes so citations, keyboard focus and the highlight survive ticks.
-  if (!onlyMarkets) $('#markets').innerHTML=data.indicators.slice(5).map(card).join('');
-  for (const m of data.indicators.slice(onlyMarkets?5:0)) {
+  for (const m of levels) {
     const button=$('#metric-'+m.id);
     if (!button) continue;
-    if (onlyMarkets) {
+    if (refresh) {
       const template=document.createElement('template');
-      template.innerHTML=card(m);
+      template.innerHTML=metricCard(m);
       const next=template.content.firstElementChild;
       button.replaceChildren(...next.childNodes);
       button.disabled=m.value==null;
@@ -191,7 +208,7 @@ function renderTone(tone) {
   toneStamp(tone);
 }
 function toneStamp(tone) {
-  const old=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date(tone.updatedAt))!==macroData.today;
+  const old=easternDate.format(new Date(tone.updatedAt))!==macroData.today;
   $('#toneStatus').textContent='DeepSeek · '+stamp(tone.updatedAt)+(old?' · 往日分析，点击刷新更新':macroData.toneChanged?' · 行情已变，可手动刷新':'');
 }
 function renderCalendar(c) {
@@ -252,32 +269,37 @@ function renderCalendar(c) {
   };
 }
 
-let macroData, macroBusy=false;
+let macroData, macroBusy=false, tonePending=false;
 const macroPost=(path,body={})=>api('/api/macro'+path,{method:'POST',body:JSON.stringify(body),
   headers:{'Content-Type':'application/json',...(path==='/analysis'&&desktop&&hasSavedKey?{'X-Use-Saved-Key':'1'}:{})}});
 function busyMacro(busy) {
   macroBusy=busy;
-  $('#reloadMacro').disabled=busy;
-  $('#refreshTone').disabled=busy || !macroData || macroData.stale || !macroData.complete;
+  $('#reloadMacro').disabled=busy || tonePending;
+  $('#refreshTone').disabled=busy || tonePending || !macroData || macroData.stale || !macroData.complete;
 }
 async function loadTone(force=false) {
   if (desktop && !hasSavedKey) {
     $('#toneStatus').textContent='请在全局设置中保存 DeepSeek 密钥，再刷新宏观分析。';
     return;
   }
-  busyMacro(true);
+  if (tonePending) return;
+  tonePending=true;
+  busyMacro(false);
   $('#toneStatus').textContent='正在生成宏观分析…';
+  const previous=macroData.toneChanged;
+  macroData.toneChanged=false;
   try {
     macroData.tone=await macroPost('/analysis',{force});
-    macroData.toneChanged=false;
     renderTone(macroData.tone);
   } catch (error) {
+    macroData.toneChanged ||= previous;
     $('#toneStatus').textContent=(macroData.tone?'保留上次分析 · ':'')+error.message;
-  } finally { busyMacro(false); }
+  } finally { tonePending=false; busyMacro(false); }
 }
 async function loadMacro(force=false) {
-  if (macroBusy) return;
+  if (macroBusy || tonePending) return;
   if (guest) { $('#macroStatus').textContent='宏观看板仅限本机使用'; $('#reloadMacro').disabled=true; return; }
+  void loadAssets(force);
   busyMacro(true);
   const status=$('#macroStatus');
   status.textContent='正在读取宏观指标、市场行情与财报日程…';
@@ -300,9 +322,45 @@ function marketStatus(d) {
   $('#macroStatus').textContent=(d.stale?'部分数据未更新 · ':'')+'宏观 '+stamp(d.updatedAt)+' · 行情检查 '+time;
 }
 
+let assetLoading=false, sessionClock;
+function showSession() {
+  if (!sessionClock || document.hidden || $('#macro').hidden) return;
+  const {open,until,estimated}=sessionClock;
+  const remaining=Math.ceil((until-Date.now())/1000);
+  const el=$('#equityClock');
+  if (remaining<=0) {
+    el.textContent='正在核对交易时段…';
+    return;
+  }
+  const days=Math.floor(remaining/86400);
+  const clock=[Math.floor(remaining/3600)%24,Math.floor(remaining/60)%60,remaining%60]
+    .map(n=>String(n).padStart(2,'0')).join(':');
+  el.textContent=(open?'美股交易中 · 距收盘 ':'美股休市 · 距开盘 ')+(estimated?'约 ':'')+(days?days+' 天 ':'')+clock;
+  el.title='美股常规交易时段 · 本地时间 '+stamp(until)+(open?' 收盘':' 开盘');
+}
+setInterval(showSession,1000);
+async function loadAssets(force=false) {
+  if (assetLoading || guest || $('#macro').hidden) return;
+  assetLoading=true;
+  const status=$('#assetStatus'),grid=$('#crossAssets');
+  if (!grid.childElementCount) status.textContent='正在读取行情…';
+  try {
+    const {levels,session}=await macroPost('/assets',{force});
+    sessionClock=session;
+    showSession();
+    const refresh=!!grid.childElementCount;
+    if (!refresh) grid.innerHTML=levels.map(metricCard).join('');
+    updateMetrics(levels,refresh);
+    status.textContent=(levels.some(m=>m.stale)?'部分报价未更新':'近 60 日')+' · 每 15 秒检查';
+  } catch {
+    status.textContent='行情检查失败，稍后自动重试';
+  } finally { assetLoading=false; }
+}
 let checking=false;
 async function pollMarkets() {
-  if (guest || !macroData || macroBusy || checking || document.hidden || $('#macro').hidden) return;
+  if (guest || document.hidden || $('#macro').hidden) return;
+  void loadAssets();
+  if (!macroData || macroBusy || checking) return;
   const current=macroData;
   checking=true;
   try {
@@ -317,9 +375,9 @@ async function pollMarkets() {
       levels.slice(0,2).every(m=>m.low60!=null && m.high60!=null);
     marketStatus(current);
     renderIndicators(current,true);
-    if (current.tone && changed) {
+    if (changed) {
       current.toneChanged=true;
-      toneStamp(current.tone);
+      if (current.tone && !tonePending) toneStamp(current.tone);
     }
     busyMacro(false);
   } catch {

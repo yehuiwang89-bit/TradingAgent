@@ -4,11 +4,12 @@ import { readdir, readFile, lstat, unlink } from 'node:fs/promises';
 import { join, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import MarkdownIt from 'markdown-it';
+import { newsService } from './news.mjs';
 import { macroService } from './macro.mjs';
 import { analysisTasks, AnalysisError } from './analysis.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
-const assets = new Set(['index.html', 'app.js', 'macro.js', 'style.css', 'tesla.svg', 'nvidia.svg', 'spacex.svg', 'spcx.png', 'bull.svg', 'bear.svg', 'logo.svg']);
+const assets = new Set(['index.html', 'app.js', 'macro.js', 'news.js', 'style.css', 'tesla.svg', 'nvidia.svg', 'spacex.svg', 'spcx.png', 'bull.svg', 'bear.svg', 'logo.svg']);
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png':'image/png' };
 const md = new MarkdownIt({ html: false }).disable(['link', 'image', 'autolink']);
 const validName = name => !/^[.]|[\\/:?\x00-\x1f]/.test(name) && /\.(md|markdown|json)$/i.test(name);
@@ -59,14 +60,14 @@ async function listReports(dir) {
   return reports.sort((a,b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt) || a.filename.localeCompare(b.filename));
 }
 
-async function jsonBody(req,send) {
+async function jsonBody(req,send,limit=2048) {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
     return send(415, { error: '需要 application/json 请求' });
   let body = '';
   req.setEncoding('utf8');
   for await (const chunk of req) {
     body += chunk;
-    if (body.length > 2048) return send(413, { error: '请求过大' });
+    if (body.length > limit) return send(413, { error: '请求过大' });
   }
   try { return JSON.parse(body) ?? {}; } catch { return send(400, { error: '需要 JSON 参数' }); }
 }
@@ -85,6 +86,7 @@ async function newAnalysis(req, send, tasks, visitor, guests, savedKey) {
 export function dashboard(reportDir = join(root, 'reports'), options) {
   const guests = options?.guests;
   const macro = guests ? null : macroService(reportDir, options, ()=>listReports(reportDir));
+  const news = guests ? null : newsService(reportDir, options, ()=>listReports(reportDir), validDate);
   const localTasks = guests ? null : analysisTasks(reportDir, options);
   return createServer(async (req, res) => {
     res.setHeader('Referrer-Policy','no-referrer');
@@ -93,13 +95,36 @@ export function dashboard(reportDir = join(root, 'reports'), options) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     function send(status, body, type = 'application/json') {
-      res.writeHead(status, { 'Content-Type': type + '; charset=utf-8' });
+      if (type==='application/pdf') {
+        res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+        res.setHeader('Content-Disposition','inline; filename="Gemini-report.pdf"');
+        res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+      }
+      res.writeHead(status, { 'Content-Type': type==='application/pdf' ? type : type + '; charset=utf-8' });
       res.end(type === 'application/json' ? JSON.stringify(body) : body);
     }
     const missing = () => send(404, { error: '文件不存在或不可访问' });
     try {
       const path = req.url.split('?')[0];
       const host = req.headers.host;
+      if (path.startsWith('/api/news/')) {
+        if (!news || !/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host))
+          return send(403,{error:'研报同步仅限本机使用'});
+        const origin = req.headers.origin;
+        if (origin) {
+          if (!/^(?:chrome-extension:\/\/[a-p]{32}|https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?)$/i.test(origin))
+            return send(403,{error:'不支持此来源'});
+          res.setHeader('Vary','Origin');
+          res.setHeader('Access-Control-Allow-Origin',origin);
+          res.setHeader('Access-Control-Allow-Methods','GET, POST, DELETE, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers','Content-Type');
+        }
+        if (req.method==='OPTIONS') return send(204,null);
+        if (options?.desktopToken && req.headers['x-desktop-token']!==options.desktopToken &&
+            !['/api/news/import','/api/news/health','/api/news/status'].includes(path))
+          return send(403,{error:'请从桌面打开 TradingAgent。'});
+        return await news(req,send,()=>jsonBody(req,send,path==='/api/news/import'?45*1024*1024:512*1024));
+      }
       if (options?.desktopToken && req.headers['x-desktop-token'] !== options.desktopToken)
         return send(403, {error:'请从桌面打开 TradingAgent。'});
       let dir = reportDir, tasks = localTasks, visitor;
@@ -173,6 +198,6 @@ export function dashboard(reportDir = join(root, 'reports'), options) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const port = Number(process.env.PORT || 8765);
+  const port = Number(process.env.PORT || 8767);
   dashboard().listen(port, '127.0.0.1', () => console.log('TradingAgents  http://127.0.0.1:' + port));
 }

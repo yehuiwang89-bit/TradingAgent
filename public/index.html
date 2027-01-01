@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
   <script src="/macro.js" defer></script>
+  <script src="/news.js" defer></script>
 </head>
 <body>
   <!-- Offline SVG marks: Simple Icons (Apple, IBM, Anthropic, AMD), gilbarbara/logos
@@ -93,8 +94,12 @@
       <div class="indicators" id="indicators"></div>
     </section>
     <section class="panel">
-      <h2 data-icon="bars">市场情绪与大盘水位<span>近 60 个交易日 · 每 15 秒检查</span></h2>
-      <div class="indicators" id="markets"></div>
+      <h2 data-icon="bars">市场情绪与大盘水位<span id="equityClock"></span></h2>
+      <div class="indicators quotes" id="markets"></div>
+    </section>
+    <section class="panel">
+      <h2 data-icon="activity">期货与比特币<span id="assetStatus">近 60 日 · 每 15 秒检查</span></h2>
+      <div class="indicators quotes" id="crossAssets"></div>
     </section>
     <section class="panel tone">
       <h2 data-icon="report">AI 宏观定调<b class="badge" id="regime" hidden></b>
@@ -116,20 +121,29 @@
   </section>
 </div>
 <div class="page" id="headlines" role="main" aria-label="情报新闻" hidden>
-  <h1>情报新闻</h1>
+  <div class="news-head"><h1>情报新闻</h1><small id="newsTime" role="status"></small></div>
   <section class="panel">
-    <h2 data-icon="sun">每日晨报<span>盘前速览</span></h2>
-    <p>接入新闻源后，这里将汇总隔夜市场动态和盘前要闻。</p>
+    <div class="news-row">
+      <h2 data-icon="sun">每日晨报</h2><span class="badge" id="newsMood" hidden></span>
+      <div class="news-actions">
+        <select id="newsDate" aria-label="研报日期" hidden></select>
+        <button class="outline" id="newsRaw" data-icon="file" disabled>查看原文</button>
+        <button class="outline" id="newsPaste" data-icon="plus" title="手动导入" aria-label="手动导入"></button>
+        <button class="outline" id="newsRemove" data-icon="trash" title="删除当天研报" aria-label="删除当天研报" disabled></button>
+      </div>
+    </div>
+    <div id="newsBrief"></div>
   </section>
   <section class="panel">
-    <h2 data-icon="news">自选标的情报流</h2>
-    <div class="news-filters" role="group" aria-label="情报筛选">
-      <button aria-pressed="true">全部</button><button aria-pressed="false">利好</button>
-      <button aria-pressed="false">利空</button><button aria-pressed="false">公告</button>
+    <div class="news-row">
+      <h2 data-icon="news">自选标的情报流</h2>
+      <div class="news-filters" role="group" aria-label="情报筛选"></div>
+      <label class="watch-toggle">仅看自选标的<input type="checkbox" role="switch" id="onlyWatched"></label>
     </div>
-    <p class="quiet" id="newsEmpty" role="status">尚未接入自选标的新闻与公告</p>
+    <div id="newsFeed"></div>
   </section>
 </div>
+<div id="newsToast" role="status" hidden></div>
 <div class="page" id="compare" role="main" aria-label="竞品对比" hidden>
   <h1>竞品对比</h1>
   <section class="panel">
@@ -163,6 +177,11 @@
     </form>
     <p id="fredHelp">未填写时自动使用 FRED 公开通道，填写免费 Key 后可解锁完整官方发布日程。</p>
     <small id="fredStatus" role="status"></small>
+  </section>
+  <section class="panel" id="syncSettings">
+    <h2 data-icon="news">本地同步服务地址</h2>
+    <div class="preferences"><code id="newsOrigin"></code><button class="outline" id="copyOrigin">复制地址</button></div>
+    <p>将地址填入研报同步助手。扩展只连接本机，导入后由本机调用 DeepSeek 拆解正文和引用。</p>
   </section>
   <section class="panel"><h2 data-icon="colors">界面与涨跌色偏好</h2>
     <div class="preferences">

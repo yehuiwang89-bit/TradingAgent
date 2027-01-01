@@ -85,21 +85,13 @@ function showPage(id) {
   $('aside').inert = $('#research').inert = away;
   for (const page of document.querySelectorAll('.page')) page.toggleAttribute('hidden',page.id!==id);
   if (id==='macro') loadMacro();
+  if (id==='headlines') loadNews();
   if (id==='settings') fredSettings();
   if (id==='compare') renderPeers();
 }
 for (const button of pageButtons) {
   button.addEventListener('click',()=>showPage(button.getAttribute('aria-controls')));
 }
-for (const filter of document.querySelectorAll('.news-filters button')) {
-  filter.addEventListener('click',()=>{
-    $('.news-filters [aria-pressed=true]').ariaPressed = 'false';
-    filter.ariaPressed = 'true';
-    $('#newsEmpty').textContent = filter.textContent==='全部' ? '尚未接入自选标的新闻与公告' :
-      `尚未接入「${filter.textContent}」情报`;
-  });
-}
-
 const peers = new Set();
 function renderPeers() {
   const values = [...peers];
@@ -412,6 +404,7 @@ async function refresh() {
   try {
     list = await api('/api/reports');
     if (!$('#compare').hidden) renderPeers();
+    if (!$('#headlines').hidden) loadNews();
     for (const item of list) item.ratingCode = ratingOf(item);
     if ($('#rating').value) await filterList();
     if (list.length) await openReport(list.find(r => r.filename === selected)?.filename || list[0].filename);
@@ -656,7 +649,7 @@ function CitationBadge(s, context, d, openOriginal) {
   const {id} = s;
   const kind = id[0].toUpperCase();
   const label = s.label || s.title || s.source || id;
-  const category = s.macroTarget ? '宏观指标' : {F:'季度财报',M:'收盘行情',N:'新闻标题',E:'扩展证据'}[kind] || '分析来源';
+  const category = s.newsUrl ? s.domain : s.macroTarget ? '宏观指标' : {F:'季度财报',M:'收盘行情',N:'新闻标题',E:'扩展证据'}[kind] || '分析来源';
   let date = s.asOf, detail = label, target, marks;
   if (s.macroTarget) {
     target = s.macroTarget;
@@ -686,7 +679,7 @@ function CitationBadge(s, context, d, openOriginal) {
   const title = [id,category,date].filter(Boolean).join(' · ');
   button.textContent = id;
   button.ariaLabel = title+' · '+detail;
-  button.setAttribute('aria-controls',target?.id || (target ? 'quarter' : 'modal'));
+  if (!s.newsUrl) button.setAttribute('aria-controls',target?.id || (target ? 'quarter' : 'modal'));
   function preview() {
     tip.innerHTML = `<b>${escape(title)}</b>${escape(detail)}`;
     tip.hidden = false;
@@ -700,12 +693,13 @@ function CitationBadge(s, context, d, openOriginal) {
   button.onmouseleave = button.onblur = hideCitation;
   button.onclick = () => {
     hideCitation();
-    if (target) locate(target,marks);
+    if (s.newsUrl) window.open(s.newsUrl,'_blank','noopener,noreferrer');
+    else if (target) locate(target,marks);
     else openOriginal(id);
   };
   tag.append(button);
   const link = document.getElementById('ref-'+id)?.querySelector('a');
-  if (link instanceof HTMLAnchorElement && kind==='N') {
+  if (!s.newsUrl && link instanceof HTMLAnchorElement && kind==='N') {
     const external = document.createElement('a');
     external.href = link.href;
     external.target = '_blank';

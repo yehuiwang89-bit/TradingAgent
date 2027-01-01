@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>TradingAgents 研报同步助手</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="report-date.js" defer></script>
+  <script src="capture.js" defer></script>
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header><img src="icon32.png" width="28" height="28" alt="">研报同步助手</header>
+  <div id="connection">正在连接本地服务…</div>
+  <section id="daily">
+    <label>每日自动同步 · 22:20<input id="enableDaily" type="checkbox" role="switch"></label>
+    <small id="dailyInfo">正在读取设置…</small>
+    <div id="dailyActions" hidden><button id="checkDaily" title="检查今天的研报，定时发布前也可补查昨天的研报">立即检查</button><span id="pending"></span></div>
+  </section>
+  <section id="manual">
+    <div>采集范围<strong id="mode">读取中…</strong></div>
+    <div>研报正文<strong id="length">—</strong></div>
+    <div>外部来源<strong id="links">—</strong></div>
+    <div>原文格式<strong id="pdfType">—</strong></div>
+    <label>研报日期<input id="day" type="date" required></label>
+  </section>
+  <p id="dateHint">正在识别研报日期…</p>
+  <button id="send" disabled>一键同步到 TradingAgents</button>
+  <output id="result" role="status"></output>
+  <p>离线时暂存在此浏览器，看板启动后补传并调用 DeepSeek。</p>
+  <details>
+    <summary>服务地址设置</summary>
+    <form><input id="address" aria-label="本地同步服务地址" type="url" required><button>保存</button></form>
+  </details>
+</body>
+</html>

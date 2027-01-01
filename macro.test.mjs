@@ -6,11 +6,78 @@ import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { macroService, calculate, observations, parseTone, marketMetric, vixMood, evidence } from './macro.mjs';
 import { calendarWindow, loadCalendar, watchSymbols, parseEarnings } from './calendar.mjs';
+import { bitcoin, equitySession } from './market-live.mjs';
 
 const months = Array.from({length:36},(_,i)=>({
   date:new Date(Date.UTC(2023,i,1)).toISOString().slice(0,10),value:100+i
 }));
 const report = {regime:'neutral',bullets:['通胀与利率保持平稳','就业稳定，周期平稳','风险偏好与成长股估值仍受约束']};
+
+test('美股常规时段倒计时正确处理元旦、夏令时切换和感恩节提前收盘',()=>{
+  function verify(now,open,target) {
+    assert.deepEqual(equitySession(Date.parse(now)),{open,until:Date.parse(target),estimated:false});
+  }
+  verify('2027-01-01T01:39Z',false,'2027-01-04T14:30Z');
+  verify('2027-01-04T14:30Z',true,'2027-01-04T21:00Z');
+  verify('2027-03-12T21:00Z',false,'2027-03-15T13:30Z');
+  verify('2027-11-05T20:00Z',false,'2027-11-08T14:30Z');
+  verify('2027-11-26T17:59Z',true,'2027-11-26T18:00Z');
+  verify('2027-11-26T18:00Z',false,'2027-11-29T14:30Z');
+});
+
+test('BTC 过期报价自动切换交易所，使用同一交易所 UTC 前收并复用日线',async()=>{
+  const time=Math.floor(Date.now()/1000);
+  const today=Math.floor(time/86400)*86400;
+  let candles=0;
+  const request=async url=>{
+    if (url.includes('coinbase')) return Response.json({time:new Date((time-400)*1000),price:'200'});
+    if (url.includes('ticker')) return Response.json({timestamp:String(time),last:'101'});
+    candles++;
+    return Response.json({data:{ohlc:Array.from({length:90},(_,i)=>({
+      timestamp:today-i*86400,close:i===1?'100':'120'
+    }))}});
+  };
+  const level=await bitcoin(request,null);
+  assert.equal(level.provider,'Bitstamp');
+  assert.equal(level.history.length,90);
+  assert.equal(level.history.at(-1).value,101);
+  assert.ok(Math.abs(level.changePct-1)<1e-8);
+  await bitcoin(request,level);
+  assert.equal(candles,1);
+  await assert.rejects(bitcoin(request,{...level,asOf:new Date((time+10)*1000).toISOString()}));
+});
+
+test('五项跨市场行情独立读取，前结算与前收分开，断网保留各自行情和时间',async t=>{
+  const dir=await workspace(t);
+  const seconds=Math.floor(Date.now()/1000);
+  const day=Math.floor(seconds/86400)*86400;
+  const symbols=[[103,'ES00Y','小型标普当月连续'],[103,'NQ00Y','小型纳指当月连续'],
+    [101,'GC00Y','COMEX黄金'],[102,'CL00Y','NYMEX原油']];
+  let offline=false,requests=0;
+  const service=macroService(dir,{macroFetch:async url=>{
+    requests++;
+    if (offline) throw Error('offline');
+    if (url.endsWith('/ticker')) return Response.json({time:new Date(seconds*1000),price:'101'});
+    const history=Array.from({length:90},(_,i)=>day-i*86400);
+    if (url.includes('/candles')) return Response.json(history.map(time=>[time,80,110,92,100,1]));
+    if (url.includes('ulist')) return Response.json({data:{diff:symbols.map(([f13,f12,f14],i)=>({
+      f13,f12,f14,f2:110+i,f18:100,f124:seconds
+    }))}});
+    const secid=new URL(url).searchParams.get('secid');
+    const [market,code,name]=symbols.find(([n,c])=>n+'.'+c===secid);
+    return Response.json({data:{market,code,name,klines:history.slice(1).map(time=>
+      new Date(time*1000).toISOString().slice(0,10)+',95,96')}});
+  }},async()=>{throw Error('不应读取报告或调用模型')});
+  const fetchLevels=async(force=false)=>(await service('/api/macro/assets',{force},null)).levels;
+  const [levels]=await Promise.all([fetchLevels(),fetchLevels()]);
+  assert.deepEqual(levels.map(m=>m.id),['ES','NQ','GC','CL','BTC']);
+  assert.deepEqual(levels.map(m=>m.delta),[10,11,12,13,1]);
+  assert.equal(requests,7);
+  assert.ok(levels.every(m=>m.history.length>=60 && m.asOf));
+  offline=true;
+  const stale=await fetchLevels(true);
+  assert.ok(stale.every((m,i)=>m.stale && m.asOf===levels[i].asOf && m.value===levels[i].value));
+});
 
 test('按自然月计算 CPI，不把空观测当零或以相邻月份补位',()=>{
   const data={CPIAUCSL:months,PCEPILFE:months,DGS10:months,UNRATE:months,T10Y2Y:months,EFFR:months};
