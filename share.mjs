@@ -36,7 +36,9 @@ process.on('SIGINT',()=>stop());
 process.on('SIGTERM',()=>stop());
 const startup = setTimeout(()=>stop('未能建立隧道，请稍后重试。'),65000).unref();
 server.listen(0,'127.0.0.1',()=>{
-  const port = server.address().port;
+  const address = server.address();
+  if (!address || typeof address==='string') return stop('未取得本地服务端口');
+  const port = address.port;
   const cloudflare = process.argv.includes('--cloudflare');
   const program = cloudflare ? 'cloudflared' : 'ssh';
   const args = cloudflare ? ['tunnel','--no-autoupdate','--protocol','http2','--url','http://127.0.0.1:'+port] :

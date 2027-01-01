@@ -23,6 +23,7 @@ credentials.*
 
 # Local reports, databases and sharing state
 reports/*
+/data/watchlist.json*
 !/reports/.gitkeep
 .cache/
 cache/

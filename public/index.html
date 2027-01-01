@@ -35,20 +35,19 @@
   <button aria-label="个股投研" aria-controls="research" aria-current="page" data-icon="candles"></button>
   <button aria-label="宏观经济" aria-controls="macro" data-icon="globe"></button>
   <button aria-label="情报新闻" aria-controls="headlines" data-icon="news"></button>
-  <button aria-label="竞品对比" aria-controls="compare" data-icon="compare"></button>
   <span class="grow"></span>
   <button id="help" aria-label="使用说明" aria-haspopup="dialog" data-icon="help"></button>
   <button aria-label="全局设置" aria-controls="settings" data-icon="settings"></button>
 </nav>
 <header>
-  <button class="icon mobile" id="menu" aria-label="打开历史报告" data-icon="menu"></button>
+  <button class="icon mobile" id="menu" aria-label="打开自选股" data-icon="menu"></button>
   <strong class="brand">TradingAgents</strong><span class="subtitle">投研看板</span>
   <span class="grow"></span>
   <span class="status"><i></i>本地运行</span>
   <div class="toolbar row" role="group" aria-label="报告工具栏">
     <div class="actions row">
       <button id="source" title="查看原文" data-icon="file" disabled>查看原文</button>
-      <button class="icon" id="refresh" data-icon="refresh" title="刷新报告" aria-label="刷新报告"></button>
+      <button class="icon" id="refresh" data-icon="refresh" title="刷新行情与研报列表" aria-label="刷新行情与研报列表"></button>
       <button id="colors" aria-label="红涨绿跌" aria-pressed="false"><span class="up">↑<span>涨</span></span><span class="down">↓<span>跌</span></span></button>
       <button class="icon" id="theme" aria-label="切换深色模式" title="切换深色模式" data-icon="moon"></button>
       <button class="icon" id="save" data-icon="download" aria-label="下载报告" title="下载报告" disabled></button>
@@ -60,25 +59,28 @@
 <div id="shade" hidden></div>
 <aside>
   <div class="row side-title">
-    <h2>历史报告</h2><span id="count"></span><span class="grow"></span>
-    <button class="icon mobile" id="closeSide" data-icon="close" aria-label="关闭历史报告"></button>
+    <h2>自选股</h2><span id="count"></span><span class="grow"></span>
+    <select id="sort" aria-label="自选股排序">
+      <option value="default">默认</option><option value="change">涨跌幅</option><option value="recent">最近分析</option>
+    </select>
+    <button class="icon mobile" id="closeSide" data-icon="close" aria-label="关闭自选股"></button>
   </div>
-  <div class="row search">
-    <label data-icon="search"><input type="search" placeholder="搜索代码或名称" id="query" aria-label="搜索报告"></label>
-    <button class="outline icon" id="filter" data-icon="filter" aria-expanded="false" aria-controls="filters" aria-label="筛选报告" title="筛选报告"></button>
-  </div>
-  <form id="filters" hidden>
-    <label>评级<select id="rating"><option value="">全部评级</option></select></label>
-    <label>起始日期<input type="date" id="start"></label>
-    <label>结束日期<input type="date" id="end"></label>
-    <button type="reset" class="outline">重置筛选</button>
+  <form class="row search" id="watchForm">
+    <label data-icon="search"><input type="search" placeholder="搜索或输入代码添加" id="query" aria-label="搜索或添加自选股" autocomplete="off" maxlength="15" required></label>
+    <button class="outline icon" data-icon="plus" aria-label="加入自选" title="加入自选"></button>
   </form>
-  <div class="row order"><span>全部报告</span><button id="sort">日期</button></div>
-  <nav aria-label="历史报告列表" id="reports"></nav>
+  <small id="watchStatus" role="status"></small>
+  <nav aria-label="自选股列表" id="reports"></nav>
 </aside>
 <div id="progress" role="status" hidden></div>
 <div id="citationTip" role="tooltip" hidden></div>
 <main id="research" aria-label="个股投研">
+  <div id="stock" hidden>
+    <div class="heading row" id="identity"></div>
+    <div id="chart" class="panel"></div>
+    <div class="panel" id="stockNews" hidden></div>
+    <div class="row" id="versions"></div>
+  </div>
   <article id="report" aria-live="polite"></article>
 </main>
 <div class="page" id="macro" role="main" aria-label="宏观经济" hidden>
@@ -144,23 +146,6 @@
   </section>
 </div>
 <div id="newsToast" role="status" hidden></div>
-<div class="page" id="compare" role="main" aria-label="竞品对比" hidden>
-  <h1>竞品对比</h1>
-  <section class="panel">
-    <h2 data-icon="compare">选择标的<span>2–4 家公司</span></h2>
-    <form id="peerForm">
-      <input id="peerTicker" list="tickers" autocomplete="off" aria-label="添加股票代码" placeholder="股票代码" required maxlength="15" pattern="[A-Za-z0-9][A-Za-z0-9.\-]{0,14}">
-      <datalist id="tickers"></datalist>
-      <button class="outline" data-icon="plus">添加</button>
-    </form>
-    <div id="chosenPeers" class="row"></div>
-    <p id="peerStatus" role="status">至少选择两家公司进行对比。</p>
-  </section>
-  <section class="panel">
-    <h2 data-icon="bars">横向对比</h2>
-    <div class="comparison"><table><thead id="peerHead"></thead><tbody id="peerBody"></tbody></table></div>
-  </section>
-</div>
 <div class="page" id="settings" role="main" aria-label="全局设置" hidden>
   <h1>全局设置</h1>
   <section class="panel"><h2 data-icon="model">模型与接口配置</h2><p id="modelHelp">宏观定调与个股投研共用 TradingAgents 和 DeepSeek Flash。请在本机 .env 配置 DeepSeek API Key。</p>

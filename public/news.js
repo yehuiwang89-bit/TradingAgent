@@ -34,11 +34,7 @@ const loadNews = (() => {
     return line;
   }
   function renderFeed() {
-    const watch = new Map();
-    for (const r of list) {
-      const symbol = r.symbol.toUpperCase();
-      if (!r.invalid && !r.demo && !watch.has(symbol)) watch.set(symbol,r);
-    }
+    const watch = new Map(list.map(r=>[r.symbol,r]));
     const rows = (current?.feedItems || []).filter(i=>!$('#onlyWatched').checked || watch.has(i.ticker));
     for (const [key,label] of Object.entries(categories)) {
       const button = $('.news-filters [data-filter="'+key+'"]');
@@ -56,13 +52,7 @@ const loadNews = (() => {
         <${tag} class="news-ticker" title="${escape(companyName)}">${escape(ticker)}${r?' ↗':''}</${tag}></div>
         <div><h3>${escape(title)}</h3></div>`;
       article.lastElementChild.append(annotated(summary,citationIds));
-      if (r) article.querySelector('button').onclick = async ()=>{
-        $('#query').value='';
-        $('#filters').reset();
-        showPage('research');
-        await openReport(r.filename);
-        $('.entry[aria-current=true]')?.scrollIntoView({block:'nearest'});
-      };
+      if (r) article.querySelector('button').onclick = ()=>goToStock(ticker);
       feed.append(article);
     }
     if (!feed.childElementCount) feed.innerHTML = '<p class="quiet">'+(current?.feedItems.length?'当前筛选下没有情报':'暂无结构化情报')+'</p>';

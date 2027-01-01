@@ -12,18 +12,32 @@ const holidays = {
 const early = new Set(['2026-11-27','2026-12-24','2027-11-26','2028-07-03','2028-11-24','2029-07-03','2029-11-23','2029-12-24']);
 const ny = new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'});
 const clock = new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hourCycle:'h23',hour:'2-digit'});
-export function equitySession(now=Date.now()) {
-  // Determine the UTC offset for the target session, including weekends that switch DST.
+// Resolve the New York UTC offset on the trading date, including DST changes.
+export function easternMidnight(day) {
+  return +day+(16-Number(clock.format(+day+16*3600000)))*3600000;
+}
+function tradingDays(now) {
   const start=Date.parse(ny.format(now));
   for (let i=0;i<10;i++) {
     const day=new Date(start+i*86400000);
     const date=day.toISOString().slice(0,10);
     const closed=holidays[day.getUTCFullYear()];
     if ([0,6].includes(day.getUTCDay()) || closed?.includes(date.slice(5))) continue;
-    const midnight=+day+(16-Number(clock.format(+day+16*3600000)))*3600000;
+    const midnight=easternMidnight(day);
     const open=midnight+9.5*3600000, end=midnight+(early.has(date)?13:16)*3600000;
-    if (now<end) return {open:now>=open,until:now<open?open:end,estimated:!closed};
+    if (now<midnight+(early.has(date)?17:20)*3600000)
+      return {date,pre:midnight+4*3600000,open,end,estimated:!closed};
   }
+}
+export function equitySession(now=Date.now()) {
+  let session=tradingDays(now);
+  if (now>=session.end) session=tradingDays(session.end+12*3600000);
+  const open=now>=session.open;
+  return {open,until:open?session.end:session.open,estimated:session.estimated};
+}
+export function stockSession(now=Date.now()) {
+  const day=tradingDays(now);
+  return now<day.pre?'closed':now<day.open?'pre':now<day.end?'regular':'post';
 }
 
 // Use the user's enabled loopback proxy for public BTC data only. Never change global fetch.
@@ -95,4 +109,12 @@ export async function bitcoin(request,old,force=false) {
     } catch { /* Use candles and trades from the same exchange on failover. */ }
   }
   throw new Error('BTC/USD 暂无有效报价');
+}
+
+export const eastFeed=codes=>'https://push2.eastmoney.com/api/qt/ulist.np/get?secids='+codes+'&fltt=2&fields=f2,f3,f12,f13,f14,f18,f124';
+
+export async function publicRequest(url,request) {
+  const res=await request(url,{signal:AbortSignal.timeout(5500)});
+  if (!res.ok) throw new Error('行情请求失败');
+  return res;
 }

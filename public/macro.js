@@ -247,7 +247,7 @@ function renderCalendar(c) {
   const notes=[];
   if (next) notes.push('最近自选财报　'+reportButton(next,next.symbol+' · '+next.days+' 天后')+
     '　'+next.date+' '+next.time+(next.estimated?'（预计）':''));
-  else if (!c.count) notes.push('添加美股历史报告后，这里会同步自选财报日程。');
+  else if (!c.count) notes.push('添加美股自选后，这里会同步自选财报日程。');
   else if (!c.events.some(e=>e.type==='earnings')) notes.push('暂无可确认的下一场自选财报。');
   if (c.unknown.length) notes.push('下次日期待公布 · '+escape(c.unknown.join('、')));
   if (c.failed.length) notes.push('财报日程请求失败 · '+escape(c.failed.join('、')));
@@ -257,15 +257,8 @@ function renderCalendar(c) {
   $('.schedule').onclick=async event=>{
     const symbol=event.target.closest('[data-symbol]')?.dataset.symbol;
     if (!symbol) return;
-    const find=()=>list.find(r=>!r.invalid && !r.demo && r.symbol.toUpperCase()===symbol);
-    if (!find()) await refresh();
-    const r=find();
-    if (!r) return loadMacro();
-    $('#query').value='';
-    $('#filters').reset();
-    showPage('research');
-    await openReport(r.filename);
-    $('.entry[aria-current=true]')?.scrollIntoView({block:'nearest'});
+    if (!list.some(r=>r.symbol===symbol)) return loadMacro();
+    goToStock(symbol);
   };
 }
 

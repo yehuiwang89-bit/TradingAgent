@@ -7,7 +7,7 @@
 1. 安装后双击桌面上的 **TradingAgent**。桌面版内置 Node.js 和 TradingAgents，使用系统的 Microsoft Edge WebView2 运行时。若系统缺失该组件，请按启动提示前往微软下载安装。
 2. 点击「新建分析」，填写美股代码、截止日期和自己的 DeepSeek API Key。获取数据和调用模型需要联网，模型费用由各自的 DeepSeek 账户支付。无需启动网页服务或公网分享。
 3. 可选「在本机记住密钥」，由 Windows 当前账户加密保存。若密钥有误或需要更换，在「使用说明」中清除后重新输入。请在分析结束后再关闭窗口，关闭窗口不会取消已提交的分析。
-4. 报告位于 `%LOCALAPPDATA%\TradingAgent\reports`。在「使用说明」里打开报告文件夹，复制旧的 JSON 或 Markdown 报告后点击刷新。网页版和桌面版本地报告独立保存。卸载时保留报告并移除已保存的密钥。
+4. 报告位于 `%LOCALAPPDATA%\TradingAgent\reports`。在「使用说明」里打开报告文件夹，复制旧的 JSON 或 Markdown 报告后将对应代码加入自选。网页版和桌面版本地报告独立保存。卸载时保留报告并移除已保存的密钥。
 
 ### 开发者构建
 
@@ -24,7 +24,7 @@ npm start
 
 打开 [http://127.0.0.1:8767](http://127.0.0.1:8767)。服务仅监听本机。按 Ctrl+C 停止。如果该端口已被占用，在 PowerShell 中先执行 `$env:PORT = "8766"`，再运行 `npm start` 并打开相应端口。
 
-浏览历史报告只读取本地文件。点击「开始分析」才会启动 CLI 并产生网络请求，可能消耗模型额度。前端无需构建。`npm test` 使用离线测试进程和临时报告目录，不读取真实密钥。
+个股行情会联网查询 NAVER 和东方财富。添加自选、手动刷新、查看历史版本均不调用模型。点击「开始分析」「立即生成 AI 深度投研」或「更新 AI 研报」会启动 CLI，可能消耗模型额度。前端无需构建。`npm test` 使用离线测试进程和临时报告目录，不读取真实密钥。
 
 ## 配置 DeepSeek 并测试 TSLA
 
@@ -61,7 +61,9 @@ Invoke-RestMethod "http://127.0.0.1:8767/api/tasks/current"
 
 ## 添加报告
 
-将 UTF-8 文件放在 `reports/` 直属目录，点击「历史报告」右侧的刷新按钮。列表可按代码、名称、文件名搜索，按评级和日期范围筛选。手机上点左上角菜单打开列表。
+将 UTF-8 文件放在 `reports/` 直属目录。首次加载时从有效、非模拟报告提取代码到 `reports/data/watchlist.json`。之后在自选股中输入代码并按回车或点 +，已加入的代码可用顶栏刷新。手机上点左上角菜单打开自选。移出自选会同步更新财报日历和新闻过滤，保留原文件。重新加入后可在「历史版本」切换。
+
+个股投研在前台时每 20 秒检查价格和分时，休市每 5 分钟检查，切换模块或隐藏标签页时暂停。普通日线缓存 20 分钟，最新报价更新图表末点。盘前盘后显示对应时段的价格与涨跌幅，休市显示最后可得成交及其时段。免费源可能延迟，时间以行情源返回的美东成交时间为准。研报正文、引用和原文保留生成时的快照。
 
 - Markdown 支持 `.md` 和 `.markdown`。建议命名为 `AAPL_2025-06-20.md`。支持标题、列表、表格和代码。文内 HTML、链接、远程图片不执行或加载。可将 [TradingAgents 导出的会话 Markdown](https://github.com/TauricResearch/TradingAgents/blob/v1.0.4/src/cli/transcript-export.ts) 保存到此目录，按原有章节阅读。
 - JSON 可参考 [TSLA 示例](reports/TSLA_2025-06-20.json) 和 [NVDA 示例](reports/NVDA_2025-06-18.json)。样例中的价格、评级、置信度和事件均为虚构。导入真实报告时去掉 `demo`，并删除没有来源的字段。
@@ -79,17 +81,23 @@ Invoke-RestMethod "http://127.0.0.1:8767/api/tasks/current"
 | `fundamentals`、`technical`、`news`、`sentiment` | 各分区可填文本，或包含 `signal`、`text`、`detail` 的对象 |
 | `risk` | 风险提示文本 |
 
-也能读取部分旧版分析状态字段，包括 `company_of_interest`、`trade_date`、`final_trade_decision`、`investment_debate_state.bull_history` 和 `bear_history`、`fundamentals_report`、`market_report`、`news_report`、`sentiment_report`、`risk_debate_state.judge_decision`。支持单个日期键包裹的状态对象。不会从自由文本推测评级、价格或置信度。
+也能读取部分旧版分析状态字段，包括 `company_of_interest`、`trade_date`、`final_trade_decision`、`investment_debate_state.bull_history` 和 `bear_history`、`fundamentals_report`、`market_report`、`news_report`、`sentiment_report`、`risk_debate_state.judge_decision`。支持单个日期键包裹的状态对象。没有显式评级时仅识别结论末句中的明确方向。
 
 ## 本地接口
 
-没有评级的报告在列表和核心结论中显示「待评估」，可按此状态筛选。点击正文中的引用编号会定位并高亮对应来源，悬停可查看标题。新闻编号旁的 ↗ 会在新标签页打开来源。
+没有评级的报告在列表和核心结论中显示「待评估」，尚无研报时显示「待分析」。点击正文中的引用编号会定位并高亮对应来源，悬停可查看标题。新闻编号旁的 ↗ 会在新标签页打开来源。
 
 详情右上角的「删除」会先列出标的、日期和文件名。确认后永久删除对应的本地文件，不经过回收站。
 
 | 请求 | 行为 |
 | --- | --- |
-| `GET /api/reports` | 按日期倒序返回列表元数据 |
+| `GET /api/watchlist` | 返回自选及最新评级、生成时间、归档份数 |
+| `POST /api/watchlist` | 传入 `{"symbol":"NVDA"}`，代码自动大写去重 |
+| `DELETE /api/watchlist/NVDA` | 仅移出自选 |
+| `GET /api/quotes/batch?symbols=NVDA,TSLA` | 批量报价，每批最多 100 个代码 |
+| `GET /api/stocks/NVDA/live` | 报价、分时、日线和最近 30 份新闻归档中最多 3 条匹配情报 |
+| `GET /api/reports/by-symbol/NVDA` | 按生成时间倒序返回单股历史版本 |
+| `GET /api/reports` | 按生成时间倒序返回列表元数据 |
 | `GET /api/reports/TSLA_2025-06-20.json` | 按文件名读取。中文文件名使用 encodeURIComponent。返回元数据、原文 raw、解析后的 content 和 Markdown 的渲染结果 html |
 | `DELETE /api/reports/{filename}` | 仅允许精确匹配 reports 目录下的普通 Markdown 或 JSON 文件。成功返回 200 和 deleted 文件名，不存在或文件名非法返回 404。接口直接执行删除，二次确认由看板提供 |
 | `POST /api/tasks` | 以 application/json 发送 `{"symbol":"TSLA","date":"2025-06-20"}`。受理返回 202，缺密钥或参数错误返回 400，已有正在运行的任务返回 409 |

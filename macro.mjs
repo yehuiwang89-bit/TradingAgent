@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { analyzeMacro, AnalysisError } from './analysis.mjs';
-import { loadCalendar, calendarWindow, watchSymbols } from './calendar.mjs';
-import { bitcoin, equitySession } from './market-live.mjs';
+import { loadCalendar, calendarWindow } from './calendar.mjs';
+import { bitcoin, equitySession, eastFeed, publicRequest } from './market-live.mjs';
 
 const eastern = new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'});
 const day = () => eastern.format(new Date());
@@ -117,7 +117,6 @@ const markets=[
   {id:'E9',east:'UDI',name:'美元指数',fallback:'DTWEXBGS'}
 ];
 export const vixMood = value=>value<15?'平静':value<20?'正常':value<=30?'警惕':'恐慌';
-const eastFeed=codes=>'https://push2.eastmoney.com/api/qt/ulist.np/get?secids='+codes+'&fltt=2&fields=f2,f3,f12,f13,f14,f18,f124';
 const eastURL=eastFeed('100.SPX,100.NDX,100.UDI');
 const naverURL='https://polling.finance.naver.com/api/realtime/worldstock/index/.INX,.IXIC,.VIX';
 const futures=[
@@ -129,12 +128,6 @@ const futures=[
 const futuresURL=eastFeed(futures.map(s=>s.market+'.'+s.east).join(','));
 const historyTTL=20*60_000;
 const spotTTL=12_000;
-
-async function publicRequest(url,request) {
-  const res=await request(url,{signal:AbortSignal.timeout(5500)});
-  if (!res.ok) throw new Error('行情请求失败');
-  return res;
-}
 
 async function primaryHistory(spec,today,request) {
   let rows;
@@ -305,7 +298,7 @@ export function parseTone(answer, indicators) {
   return {regime:parsed.regime,bullets,updatedAt:new Date().toISOString()};
 }
 
-export function macroService(reportDir, options, readReports) {
+export function macroService(reportDir, options, readSymbols) {
   const dir = join(reportDir,'.cache','macro');
   // Keep the secret out of report backups, cached payloads and the installer.
   const config = options?.macroConfig ?? join(process.env.LOCALAPPDATA || join(homedir(),'.config'),'TradingAgent','sources');
@@ -418,7 +411,7 @@ export function macroService(reportDir, options, readReports) {
   }
   async function dashboard(key,force) {
     const today=day();
-    const symbols=watchSymbols(await readReports());
+    const symbols=await readSymbols();
     const [data,levels,schedule,tone]=await Promise.all([
       cached(coreFile,force,old=>old.keyed===!!key,
         async()=>({...await fetchIndicators(key,today,request),keyed:!!key})),

@@ -6,7 +6,6 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp
 const paths = {
   candles:'M5 5v4m0 8v3M3 9h4v8H3zM12 2v3m0 8v4M10 5h4v8h-4zM19 7v4m0 7v4m-2-11h4v7h-4z',
   globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c6 5 6 15 0 20-6-5-6-15 0-20Z',
-  compare:'M12 3v18M3 6h5v12H3zM16 9h5v9h-5z',
   settings:'M9.5 4 10 2h4l.5 2 2 1.2 2.1-.6 2 3.5-1.5 1.6v4.6l1.5 1.6-2 3.5-2.1-.6-2 1.2-.5 2h-4l-.5-2-2-1.2-2.1.6-2-3.5 1.5-1.6V9.7L3.4 8.1l2-3.5 2.1.6zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
   model:'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
   database:'M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0',
@@ -18,8 +17,6 @@ const paths = {
   sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
   refresh:'M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5',
   search:'M17.5 10.5a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM16 16l5 5',
-  filter:'M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
-  sort:'M9 4v16m-4-4 4 4 4-4M14 5h7m-7 4h5m-5 4h3',
   help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4.2 2.75Q12 12.3 12 14m0 3h.01',
   calendar:'M4 5h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1M3 10h18M8 3v4m8-4v4',
   download:'M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4',
@@ -39,6 +36,27 @@ function icon(key) {
   return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
 }
 document.querySelectorAll('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.getAttribute('data-icon'))));
+
+const stillControls = matchMedia('(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more)');
+// Bind only to the controls themselves. The quote plot never schedules a light update.
+function glassControls(root) {
+  const surfaces=root.querySelectorAll('.actions,.primary,.outline,.periods,.picker,.search label,#deleteReport,#dismiss,#menu,#closeSide');
+  for (const surface of surfaces) {
+    surface.classList.add('glass');
+    let frame;
+    surface.onpointermove=e=>{
+      if (stillControls.matches || e.pointerType==='touch' || surface.disabled) return;
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(()=>{
+        const rect=surface.getBoundingClientRect();
+        surface.style.setProperty('--shine-x',e.clientX-rect.left+'px');
+        surface.style.setProperty('--shine-y',e.clientY-rect.top+'px');
+      });
+    };
+    surface.onpointerleave=()=>cancelAnimationFrame(frame);
+  }
+}
+glassControls(document);
 
 let activeChart;
 function setTheme(dark) {
@@ -87,43 +105,11 @@ function showPage(id) {
   if (id==='macro') loadMacro();
   if (id==='headlines') loadNews();
   if (id==='settings') fredSettings();
-  if (id==='compare') renderPeers();
+  pollQuotes();
 }
 for (const button of pageButtons) {
   button.addEventListener('click',()=>showPage(button.getAttribute('aria-controls')));
 }
-const peers = new Set();
-function renderPeers() {
-  const values = [...peers];
-  const input = $('#peerTicker');
-  const choices = new Set(list.map(r=>r.symbol.toUpperCase()));
-  $('#tickers').innerHTML = [...choices].filter(s=>!peers.has(s)).map(s=>`<option value="${escape(s)}"></option>`).join('');
-  input.disabled = $('#peerForm button').disabled = peers.size>=4;
-  $('#chosenPeers').innerHTML = values.map(s=>`<button type="button" aria-label="移除 ${s}">${logo(s)}${s}${icon('close')}</button>`).join('');
-  $('#chosenPeers').querySelectorAll('button').forEach((button,i)=>{
-    button.onclick = () => { peers.delete(values[i]); renderPeers(); input.focus(); };
-  });
-  $('#peerStatus').textContent = peers.size<2 ? '至少选择两家公司进行对比。' :
-    `已选 ${peers.size} / 4 家公司，财务与估值数据尚未接入。`;
-  $('#peerHead').innerHTML = '<tr><th>指标</th>'+values.map(s=>`<th>${s}</th>`).join('')+'</tr>';
-  $('#peerBody').innerHTML = ['财务增速','盈利能力','估值'].map(name=>
-    `<tr><th scope="row">${name}</th>${'<td>—</td>'.repeat(values.length)}</tr>`).join('');
-}
-$('#peerForm').onsubmit = e=>{
-  e.preventDefault();
-  const input = $('#peerTicker');
-  const symbol = input.value.trim().toUpperCase();
-  if (peers.size>=4 || !/^[A-Z0-9][A-Z0-9.-]{0,14}$/.test(symbol)) return;
-  if (peers.has(symbol)) {
-    $('#peerStatus').textContent = symbol+' 已在对比列表中。';
-    input.select();
-    return;
-  }
-  peers.add(symbol);
-  input.value = '';
-  renderPeers();
-  if (!input.disabled) input.focus();
-};
 function sidebar(open) {
   document.body.classList.toggle('show-side', open);
   $('#shade').hidden = !open;
@@ -137,15 +123,16 @@ document.addEventListener('keydown', e => {
 function modal(title, content) {
   $('#modalTitle').textContent = title;
   $('#body').innerHTML = content;
+  glassControls($('#body'));
   $('#modal').showModal();
   $('#body').scrollTop = 0;
 }
 $('#dismiss').onclick = () => $('#modal').close();
 $('#help').onclick = () => modal('使用说明', guest ? `<p>点击「新建分析」，使用自己的 DeepSeek API Key。每次请求独立计费。</p>
   <p>这是临时分享。报告保存在分享者电脑上，按浏览器会话隔离。分享者可访问本机文件，请只在信任分享者时使用。</p>
-  <p>会话或分享结束后可能无法再查看报告，请及时下载。</p>` : `<p>把 UTF-8 编码的 Markdown 或 JSON 文件放到项目下的 <code>reports/</code> 目录，点击历史报告旁的刷新按钮。</p>
-  <p>推荐使用 <code>标的_YYYY-MM-DD.md</code> 命名。完整看板可参照两份示例 JSON，具体字段见 README。</p>
-  <p>两份示例报告均为虚构。新建分析通过本地 TradingAgents 调用 DeepSeek，请在项目 .env 文件中配置密钥。</p>`);
+  <p>会话或分享结束后可能无法再查看报告，请及时下载。</p>` : `<p>在自选股中输入代码，按回车或点 + 加入。行情自动刷新，移除自选会保留全部历史版本。</p>
+  <p>将 UTF-8 的 JSON 或 Markdown 文件放进 <code>reports/</code>，推荐用 <code>代码_YYYY-MM-DD.md</code> 命名。加入对应代码即可查看归档。</p>
+  <p>生成或更新 AI 研报会通过本地 TradingAgents 调用 DeepSeek 并消耗额度，请先在项目 .env 配置密钥。</p>`);
 if (desktop) {
   desktop.addEventListener('message', ({data}) => {
     hasSavedKey = data === 'saved';
@@ -154,7 +141,7 @@ if (desktop) {
   desktop.postMessage('ready');
   $('#help').onclick = () => {
     modal('使用说明', `<p>点击「新建分析」，输入美股代码和自己的 DeepSeek API Key。分析需要联网，费用由你的 DeepSeek 账户支付。</p>
-      <p>报告保存在这台电脑上。将已有的 JSON 或 Markdown 报告复制到报告文件夹，再点击刷新即可导入。</p>
+      <p>报告保存在这台电脑上。将已有的 JSON 或 Markdown 报告复制到报告文件夹，再将对应代码加入自选即可查看。</p>
       <p><button class="outline" id="folder">打开报告文件夹</button></p>
       <p>${hasSavedKey ? '<button class="outline" id="forgetKey">清除已保存的密钥</button>' : '尚未保存密钥。可在新建分析时选择由 Windows 加密保存。'}</p>
       <p>TradingAgent 2.0 · 分析引擎 TradingAgents</p>`);
@@ -168,11 +155,12 @@ async function api(url, options) {
   if (!res.ok) throw new Error(result.error);
   return result;
 }
-$('#create').onclick = () => {
+$('#create').onclick = () => newTask();
+function newTask(symbol='') {
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset()*60000).toISOString().slice(0,10);
   modal('新建分析', `<form id="task">
-    <label>标的代码<input name="symbol" placeholder="例如 TSLA" required maxlength="15" pattern="[a-zA-Z0-9][a-zA-Z0-9.\\-]{0,14}"></label>
+    <label>标的代码<input name="symbol" value="${escape(symbol)}" placeholder="例如 TSLA" required maxlength="15" pattern="[a-zA-Z0-9][a-zA-Z0-9.\\-]{0,14}"></label>
     <label>分析截止日期<input name="date" type="date" value="${today}" max="${today}" required></label>
     ${guest || (desktop && !hasSavedKey) ? '<label>你的 DeepSeek API Key<input type="password" name="apiKey" placeholder="sk-…" autocomplete="off" spellcheck="false" required maxlength="203"></label>' : ''}
     ${desktop ? (hasSavedKey ? '<p>将使用本机保存的 DeepSeek 密钥。可在「使用说明」中清除。</p>' :
@@ -207,7 +195,7 @@ $('#create').onclick = () => {
     }
   };
   $('#task input').focus();
-};
+}
 
 let poll, toastTimer;
 function showTask(running, message, success = false) {
@@ -217,6 +205,7 @@ function showTask(running, message, success = false) {
   bar.classList.remove('leaving');
   bar.classList.toggle('success', success);
   $('#create').disabled = running;
+  if ($('#generate')) $('#generate').disabled = running;
   $('#create').innerHTML = running ? '<i class="spinner" aria-hidden="true"></i><span>分析中</span>' : icon('plus') + '新建分析';
   bar.hidden = false;
   bar.textContent = message;
@@ -263,13 +252,11 @@ function followTask(task) {
   } else if (task.status === 'completed') {
     showTask(false, task.symbol + ' 分析完成，报告已保存。', true);
     $('#query').value = '';
-    $('#filters').reset();
-    selected = task.filename;
-    refresh();
+    addSymbol(task.symbol,task.filename).catch(e=>showTask(false,e.message));
   } else showTask(false, task.symbol + ' 分析失败 · ' + task.error);
 }
 
-let list = [], selected, ascending = false;
+let list = [], selected, currentSymbol;
 const brands = {
   AMD:'amd', AVGO:'broadcom',
   TSLA:'tesla', NVDA:'nvidia', SPCX:'spacex', AAPL:'apple', MSFT:'microsoft',
@@ -286,25 +273,10 @@ function logo(symbol) {
 }
 const ratings = Object.freeze({bullish:'偏多',neutral:'偏中性',bearish:'偏空',pending:'待评估'});
 const summaryOf = d => text(d.summary) || text(d.final_trade_decision) || text(d.investment_plan);
-function ratingOf(r, summary = '') {
-  const explicit = text(r.rating).toLowerCase();
-  if (Object.hasOwn(ratings, explicit)) return explicit;
-  if (/^(强烈)?(买入|增持|看多|偏多|buy|strong_buy)$/.test(explicit)) return 'bullish';
-  if (/^(强烈)?(卖出|减持|看空|偏空|sell|strong_sell)$/.test(explicit)) return 'bearish';
-  if (/^(偏?中性|持有|观望|hold)$/.test(explicit)) return 'neutral';
-  if (explicit && !/^(暂无|无|n\/a|unknown|未评级)$/.test(explicit)) return 'pending';
-  // Ignore trailing source notes and never infer a verdict from debate or news.
-  const last = summary.replace(/\[[^\]]{1,40}\]/g,'').replace(/（(?:依据|来源|注)[^）]*）\s*$/,'')
-    .split(/[。！？!?\n]+/).map(s=>s.trim()).filter(Boolean).at(-1) || '';
-  const matches = last.match(/偏多|看多|偏?中性|偏空|看空|持有/g) || [];
-  if (matches.length !== 1 || /(?:不|未|难以|无法|并非|没有|不能)(?:再|明确)?(?:偏多|看多|偏?中性|偏空|看空|持有)/.test(last)) return 'pending';
-  if (matches[0]==='持有' && !/(?:暂给|评级|建议|维持|结论)[：为“”\s]*持有/.test(last)) return 'pending';
-  return matches[0].endsWith('多') ? 'bullish' : matches[0].endsWith('空') ? 'bearish' : 'neutral';
-}
 function ratingBadge(code) {
   return `<span class="badge ${code}">${ratings[code]}</span>`;
 }
-const reportTime = r => r.date + (Date.parse(r.createdAt) ? ' · ' + new Date(r.createdAt).toTimeString().slice(0,5) : '');
+const reportTime = r => Date.parse(r.createdAt) ? new Date(r.createdAt).toLocaleString('sv-SE') : r.date;
 const percent = v => (v > 0 ? '+' : '') + v.toFixed(2) + '%';
 const direction = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
 function reportData(r) {
@@ -312,15 +284,7 @@ function reportData(r) {
   return (data && typeof data === 'object' && Object.keys(data).length === 1 ? data[r.date] : null) ?? data ?? {};
 }
 
-// The index has no prices. Read only visible rows, sharing in-flight detail requests.
-const loading = new Map();
-function readDetail(filename) {
-  if (!loading.has(filename)) {
-    loading.set(filename, api('/api/reports/' + encodeURIComponent(filename)).finally(()=>loading.delete(filename)));
-  }
-  return loading.get(filename);
-}
-// Both the sidebar and chart use the latest trading date, never the report date.
+// A report's M citations describe its historical evidence only.
 function latestQuote(d) {
   const bars = Array.isArray(d.daily) ? d.daily : [];
   const last = bars.at(-1);
@@ -332,104 +296,253 @@ function latestQuote(d) {
     (!last || q?.date===last.date) && Number.isFinite(q?.changePercent) ? q.changePercent : null;
   return {price:price.close.toFixed(2),date:text(price.date),change};
 }
-function enrich(item, detail) {
-  const d = reportData(detail);
-  item.ratingCode = ratingOf(detail, summaryOf(d));
-  const q = latestQuote(d);
-  item.quoteHTML = q ? `<b>${q.price}</b><span class="${direction(q.change)}">${q.change==null ? '—' : percent(q.change)}</span>
-    <small>交易日 ${escape(q.date || '未知')}</small>` : '';
+const quotes = new Map();
+const etTime = new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit'});
+const sessionNames = {pre:'盘前',regular:'盘中',post:'盘后',closed:'休市'};
+function quoteTime(q,full=false) {
+  if (!q) return '读取行情…';
+  if (!q.asOf) return '行情暂不可用';
+  const closed=q.session==='closed';
+  const state=sessionNames[q.session]+(q.stale?' · 缓存':q.delayed?' · 延迟':'');
+  const session=q.extended && q.extended!==q.session ? ' · '+sessionNames[q.extended] : '';
+  const date=closed || full || q.stale || q.delayed ? q.date.slice(5) : '';
+  const time=!closed || full ? etTime.format(new Date(q.asOf))+' ET' : '';
+  return [state+session,date,time].filter(Boolean).join(' ');
 }
-async function showQuote(button, item) {
-  try {
-    if (item.quoteHTML === undefined) enrich(item,await readDetail(item.filename));
-    button.querySelector('.last').innerHTML = item.quoteHTML;
-    button.querySelector('.badge').outerHTML = ratingBadge(item.ratingCode);
-  } catch { /* A missing report should not prevent reading the rest of the list. */ }
-}
-const visibleRows = new IntersectionObserver(changes=>{
-  for (const {isIntersecting,target} of changes) {
-    if (!isIntersecting || !target.isConnected) continue;
-    visibleRows.unobserve(target);
-    if ('report' in target) showQuote(target,target.report);
-  }
-}, {root:$('#reports')});
-function renderList() {
-  const q = $('#query').value.trim().toLowerCase();
-  const [rating,start,end] = ['#rating','#start','#end'].map(id => $(id).value);
-  $('#filter').classList.toggle('active', Boolean(rating || start || end));
-  const entries = list.filter(r => `${r.symbol} ${r.name} ${r.filename}`.toLowerCase().includes(q)
-    && (!rating || rating === r.ratingCode) && (!start || r.date >= start) && (!end || r.date <= end));
-  if (ascending) entries.reverse();
-  $('#count').textContent = entries.length;
-  $('.order span').textContent = q || rating || start || end ? '筛选结果' : '全部报告';
-  $('#sort').innerHTML = '日期' + icon('sort');
-  $('#sort').classList.toggle('asc', ascending);
-  $('#sort').ariaLabel = ascending ? '日期升序，点击降序' : '日期降序，点击升序';
-  visibleRows.disconnect();
-  $('#reports').innerHTML = entries.map(r => `<button class="entry" title="${escape([r.name,r.filename].filter(Boolean).join(' · '))}" aria-current="${r.filename === selected}">
-    ${logo(r.symbol)}<span class="stock"><strong>${escape(r.symbol)}</strong>${ratingBadge(r.ratingCode)}<time>${escape(reportTime(r))}</time></span>
-    <span class="last" title="报告最新收盘价与单日涨跌幅"></span></button>`).join('')
-    || `<p class="empty">${list.length ? '没有匹配的报告':guest ? '暂无访客报告':desktop ? '暂无本机报告':'reports/ 中暂无报告'}</p>`;
-  $('#reports').querySelectorAll('button').forEach((b,i) => {
-    b.report = entries[i];
-    b.onclick = () => openReport(b.report.filename);
-    if (b.report.quoteHTML !== undefined) showQuote(b,b.report);
-    else if (b.report.filename !== selected && b.report.format === 'json') visibleRows.observe(b);
+function renderList(changed=new Set()) {
+  const query=$('#query').value.trim().toUpperCase();
+  const entries=list.filter(r=>[r.symbol,r.name,quotes.get(r.symbol)?.name].some(v=>v?.toUpperCase().includes(query)));
+  const sort=$('#sort').value;
+  const move=r=>quotes.get(r.symbol)?.changePct ?? -Infinity;
+  if (sort==='change') entries.sort((a,b)=>move(b)-move(a));
+  if (sort==='recent') entries.sort((a,b)=>(Date.parse(b.latestAt)||0)-(Date.parse(a.latestAt)||0));
+  $('#count').textContent=list.length;
+  const root=$('#reports');
+  const focus=root.contains(document.activeElement) && document.activeElement.getAttribute('aria-label');
+  root.innerHTML=entries.map(r=>{
+    const {symbol}=r, q=quotes.get(symbol);
+    const color=direction(q?.changePct);
+    return `<div class="watch-row">
+      <button class="entry" aria-label="查看 ${symbol}" aria-current="${symbol===currentSymbol}" title="${escape(r.name || q?.name || symbol)} · ${r.reportCount} 份研报">
+        ${logo(symbol)}<span class="stock"><strong>${symbol}</strong>${r.reportCount?ratingBadge(r.rating):'<span class="badge">待分析</span>'}
+        <time>${quoteTime(q)}</time></span>
+        <span class="last ${color} ${changed.has(symbol)?'tick':''}"><b>${q?.price?.toFixed(2) || '—'}</b>
+        <span>${q?.price?percent(q.changePct):'—'}</span></span>
+      </button>
+      <button class="remove-watch" title="移出自选" aria-label="移除 ${symbol}">${icon('close')}</button>
+    </div>`;
+  }).join('') || `<p class="empty">${query?'按回车将代码加入自选':'输入股票代码加入自选'}</p>`;
+  root.querySelectorAll('.watch-row').forEach((row,i)=>{
+    const {symbol}=entries[i];
+    row.querySelector('.entry').onclick=()=>selectStock(symbol);
+    row.querySelector('.remove-watch').onclick=()=>removeSymbol(symbol);
   });
+  if (focus) root.querySelector(`[aria-label="${focus}"]`)?.focus({preventScroll:true});
 }
-// Off-screen reports are normally lazy. A rating filter also needs their summaries.
-async function filterList() {
-  if ($('#rating').value) {
-    const missing = list.filter(r=>r.format==='json' && r.quoteHTML===undefined && r.ratingCode==='pending');
-    while (missing.length && $('#rating').value) {
-      await Promise.allSettled(missing.splice(0,6).map(async r=>enrich(r,await readDetail(r.filename))));
-    }
+$('#query').oninput=()=>{ $('#watchStatus').textContent=''; renderList(); };
+$('#sort').onchange=()=>renderList();
+async function addSymbol(symbol,filename='') {
+  const result=await api('/api/watchlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol})});
+  $('#query').value='';
+  await refresh(result.symbol,filename);
+}
+$('#watchForm').onsubmit=async e=>{
+  e.preventDefault();
+  const symbol=$('#query').value.trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9.-]{0,14}$/.test(symbol)) {
+    $('#watchStatus').textContent='请输入有效的股票代码';
+    return;
   }
-  renderList();
-}
-$('#query').oninput = renderList;
-$('#filters').oninput = filterList;
-$('#filters').onreset = () => requestAnimationFrame(renderList);
-$('#sort').onclick = () => { ascending = !ascending; renderList(); };
-$('#filter').onclick = () => {
-  $('#filters').hidden = !$('#filters').hidden;
-  $('#filter').ariaExpanded = String(!$('#filters').hidden);
+  const button=$('#watchForm button');
+  button.disabled=true;
+  try { await addSymbol(symbol); }
+  catch (error) { $('#watchStatus').textContent=error.message; }
+  finally { button.disabled=false; }
 };
+function removeSymbol(symbol) {
+  modal('移出自选？',`<div class="delete-prompt"><strong>${symbol}</strong>
+    <p>保留所有历史研报。重新加入自选后可继续查看。</p><output role="alert"></output>
+    <div class="row"><button id="cancelRemove" class="outline">取消</button>
+    <button id="confirmRemove" class="primary">确认移除</button></div></div>`);
+  $('#cancelRemove').onclick=()=>$('#modal').close();
+  $('#cancelRemove').focus();
+  $('#confirmRemove').onclick=async e=>{
+    const button=e.currentTarget;
+    button.disabled=true;
+    try {
+      await api('/api/watchlist/'+symbol,{method:'DELETE'});
+      quotes.delete(symbol);
+      if (button.isConnected) $('#modal').close();
+      await refresh();
+    } catch (error) {
+      if (button.isConnected) $('.delete-prompt output').textContent=error.message;
+      button.disabled=false;
+    }
+  };
+}
+function stockNews(items) {
+  const box=$('#stockNews');
+  box.hidden=!items.length;
+  box.innerHTML=`<h2>${icon('news')}近期情报</h2>`;
+  const labels={bullish:'利好',bearish:'利空',filing:'公告',neutral:'中性'};
+  for (const item of items) {
+    const row=document.createElement('div');
+    row.className='brief-line';
+    row.innerHTML=`<time>${escape(item.date.slice(5))}</time><span class="badge ${escape(item.category)}">${labels[item.category] || '中性'}</span>
+      <span title="${escape(item.summary)}">${escape(item.title)}</span>`;
+    for (const source of item.citations) row.lastElementChild.append(CitationBadge({...source,newsUrl:source.url},item.title,{},null));
+    box.append(row);
+  }
+}
+let quoteTimer, quoteRequest=0;
+async function pollQuotes(force=false) {
+  clearTimeout(quoteTimer);
+  const token=++quoteRequest, symbol=currentSymbol;
+  if (document.hidden || document.body.classList.contains('away') || !symbol) return;
+  const started=Date.now();
+  let delay=20000;
+  const requests=[];
+  for (let i=0;i<list.length;i+=100) {
+    const codes=list.slice(i,i+100).map(r=>r.symbol).join(',');
+    requests.push(api('/api/quotes/batch?symbols='+codes+(force?'&force=1':'')));
+  }
+  const batch=Promise.all(requests).then(results=>{
+    if (token!==quoteRequest) return;
+    if (results[0].session==='closed') delay=300000;
+    const changed=new Set();
+    for (const q of results.flatMap(r=>r.quotes)) {
+      if (q.price && quotes.get(q.symbol)?.price && quotes.get(q.symbol).price!==q.price) changed.add(q.symbol);
+      quotes.set(q.symbol,q);
+    }
+    renderList(changed);
+  });
+  const live=api('/api/stocks/'+symbol+'/live'+(force?'?force=1':'')).then(data=>{
+    if (token!==quoteRequest) return;
+    const name=$('#identity strong');
+    if (!name.textContent) name.textContent=data.quote.name || '';
+    renderChart(data);
+    stockNews(data.news);
+  });
+  const [left,right]=await Promise.allSettled([batch,live]);
+  if (token!==quoteRequest) return;
+  $('#watchStatus').textContent=left.status==='rejected'?'刷新失败，稍后自动重试':'';
+  if (right.status==='rejected') {
+    if ($('#quoteStamp')) $('#quoteStamp').textContent='行情刷新失败 · 保留上次报价';
+    else $('#chart').textContent='行情刷新失败，稍后自动重试';
+  }
+  quoteTimer=setTimeout(()=>pollQuotes(),Math.max(1000,delay-(Date.now()-started)));
+}
+document.addEventListener('visibilitychange',()=>pollQuotes());
 function reportActions(enabled) {
   for (const id of ['#source','#save','#deleteReport']) $(id).disabled = !enabled;
 }
-async function refresh() {
-  $('#refresh').disabled = true;
-  reportActions(false);
+async function generate() {
+  if (guest || (desktop && !hasSavedKey)) return newTask(currentSymbol);
+  const now=new Date();
+  const date=new Date(+now-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  showTask(true,currentSymbol+' · 正在提交…');
   try {
-    list = await api('/api/reports');
-    if (!$('#compare').hidden) renderPeers();
-    if (!$('#headlines').hidden) loadNews();
-    for (const item of list) item.ratingCode = ratingOf(item);
-    if ($('#rating').value) await filterList();
-    if (list.length) await openReport(list.find(r => r.filename === selected)?.filename || list[0].filename);
-    else {
-      clearChart();
-      selected = null;
-      renderList();
-      $('#report').innerHTML = desktop ? `<section class="welcome start">
-        <img src="/logo.svg" width="76" height="76" alt="">
-        <h2>开始第一份投研报告</h2>
-        <p>输入美股代码，查看行情、财报、新闻与多空观点。</p>
-        <button class="primary" id="firstTask">${icon('plus')}新建分析</button>
-        <button id="openFolder">打开本机报告文件夹 ${icon('right')}</button>
-      </section>` : guest ? `<section class="panel welcome"><h2>开始你的第一份投研报告</h2>
-        <p>输入美股代码和你自己的 DeepSeek API Key，查看行情、财报和多空观点。</p>
-        <button class="primary" id="firstTask">${icon('plus')}新建分析</button>
-        <p>访客报告仅在当前浏览器会话内可见。分享结束前，请下载需要保留的报告。</p></section>` :
-        '<p class="empty">将 Markdown 或 JSON 放入 reports/ 后刷新。</p>';
-      if (guest || desktop) $('#firstTask').onclick = () => $('#create').click();
-      if (desktop) $('#openFolder').onclick = () => desktop.postMessage('reports');
-    }
-  } catch (e) { clearChart(); $('#report').textContent = e.message; }
-  finally { $('#refresh').disabled = false; }
+    const headers={'Content-Type':'application/json'};
+    if (desktop) headers['X-Use-Saved-Key']='1';
+    followTask(await api('/api/tasks',{method:'POST',headers,body:JSON.stringify({symbol:currentSymbol,date})}));
+  } catch (error) { showTask(false,error.message); }
 }
-$('#refresh').onclick = refresh;
+async function openReport(name) {
+  selected=name;
+  reportActions(false);
+  hideCitation();
+  $('#report').textContent='正在读取研报…';
+  try {
+    const r=await api('/api/reports/'+encodeURIComponent(name));
+    if (name!==selected) return;
+    view(r,r.ratingCode);
+    reportActions(true);
+  } catch (error) { if (name===selected) $('#report').textContent=error.message; }
+}
+function versions(rows,filename) {
+  const bar=$('#versions');
+  if (!rows.length) {
+    bar.innerHTML='';
+    $('#report').innerHTML=`<section class="panel pending-report"><h2>${icon('report')}AI 深度投研</h2>
+      <p>尚未生成研报。行情与情报会独立更新。</p>
+      <button class="primary" id="generate">${icon('plus')}立即生成 AI 深度投研</button></section>`;
+  } else {
+    bar.innerHTML=`<h2>${icon('report')}AI 研报</h2><time id="generated"></time>
+      <label class="picker">历史版本<select id="history" aria-label="历史版本"></select>${icon('down')}</label>
+      <button class="outline" id="generate">${icon('refresh')}更新 AI 研报</button>`;
+    const select=$('#history');
+    rows.forEach((r,i)=>{
+      const label=rows.length===1?'v1':`v${rows.length-i} · ${reportTime(r)}${i?'':' 最新'}`;
+      select.add(new Option(label,r.filename));
+    });
+    select.value=rows.find(r=>r.filename===filename)?.filename || rows[0].filename;
+    const choose=()=>{
+      const r=rows[select.selectedIndex];
+      $('#generated').textContent=(r.createdAt?'生成于 ':'报告日 ')+reportTime(r);
+      openReport(r.filename);
+    };
+    select.onchange=choose;
+    choose();
+  }
+  glassControls(rows.length?bar:$('#report'));
+  $('#generate').onclick=generate;
+  $('#generate').disabled=$('#create').disabled;
+  $('#generate').title='调用 DeepSeek 生成新版本，消耗模型额度';
+}
+let selection=0, refreshId=0;
+async function selectStock(symbol,filename='',force=false) {
+  const token=++selection;
+  const changed=currentSymbol!==symbol;
+  currentSymbol=symbol;
+  selected=null;
+  reportActions(false);
+  renderList();
+  sidebar(false);
+  $('#stock').hidden=!symbol;
+  if (changed || !symbol) {
+    clearChart();
+    hideCitation();
+    $('main').scrollTop=0;
+    $('#chart').textContent='正在获取行情…';
+    $('#stockNews').hidden=true;
+  }
+  $('#versions').replaceChildren();
+  $('#report').replaceChildren();
+  if (!symbol) {
+    pollQuotes();
+    $('#report').innerHTML='<section class="panel welcome"><h2>添加第一只自选股</h2><p>输入股票代码即可查看行情，生成研报时才调用 AI。</p><button class="primary" id="startWatch">加入自选</button></section>';
+    glassControls($('#report'));
+    $('#startWatch').onclick=()=>{ if (matchMedia('(max-width:1060px)').matches) sidebar(true); $('#query').focus(); };
+    return;
+  }
+  const item=list.find(r=>r.symbol===symbol);
+  $('#identity').innerHTML=`${logo(symbol)}<div class="identity"><div class="row"><h1>${symbol}</h1><strong>${escape(item?.name || quotes.get(symbol)?.name)}</strong></div></div>
+    <a href="https://www.tradingview.com/chart/?symbol=${symbol}" target="_blank" rel="noopener noreferrer">↗ TradingView</a>`;
+  pollQuotes(force);
+  try {
+    const rows=await api('/api/reports/by-symbol/'+symbol);
+    if (token===selection) versions(rows,filename);
+  } catch (error) { if (token===selection) $('#report').textContent=error.message; }
+}
+function goToStock(symbol) {
+  $('#query').value='';
+  selectStock(symbol);
+  showPage('research');
+  $('.entry[aria-current=true]')?.scrollIntoView({block:'nearest'});
+}
+async function refresh(symbol=currentSymbol,filename=selected,force=false) {
+  const token=++refreshId;
+  $('#refresh').disabled=true;
+  try {
+    const items=await api('/api/watchlist');
+    if (token!==refreshId) return;
+    list=items;
+    if (!$('#headlines').hidden) loadNews();
+    await selectStock(list.find(r=>r.symbol===symbol)?.symbol || list[0]?.symbol,filename,force);
+  } catch (error) { $('#watchStatus').textContent=error.message; }
+  finally { if (token===refreshId) $('#refresh').disabled=false; }
+}
+$('#refresh').onclick=()=>refresh(currentSymbol,selected,true);
 
 function confirmDelete(r) {
   modal('删除报告？', `<div class="delete-prompt">
@@ -460,50 +573,102 @@ function clearChart() {
   activeChart?.remove();
   activeChart = null;
 }
-function drawChart(r, d, daily) {
+// Move a single lens without resampling the chart until a drag is committed.
+function periodControl(group,select) {
+  const buttons=Array.from(group.querySelectorAll('button'));
+  const lens=group.querySelector('.period-lens');
+  const position=x=>'translateX('+100*x+'%)';
+  let active=-1, drag, motion;
+  function move(index,settle=false) {
+    if (drag || (active===index && !settle)) return;
+    const animate=active!==-1 && !stillControls.matches && lens.animate;
+    const rect=group.getBoundingClientRect();
+    const origin=lens.getBoundingClientRect();
+    const step=(rect.width-6)/buttons.length;
+    const from=animate && step>0 ? (origin.left+origin.width/2-rect.left-3)/step-.5 : index;
+    motion?.cancel();
+    active=index;
+    lens.style.transform=position(index);
+    if (!animate || from===index) return;
+    const travel=index-from;
+    const stretch=Math.min(.22,.09+.045*Math.abs(travel));
+    // A short horizontal pull, then a damped landing. Only the lens deforms.
+    motion=lens.animate([
+      {transform:position(from),easing:'cubic-bezier(.4,0,.7,1)'},
+      {offset:.19,transform:position(from+travel*.41)+' scale('+(1+stretch)+',.94)',easing:'cubic-bezier(.18,.5,.32,1)'},
+      {offset:.51,transform:position(index+Math.sign(travel)*.042)+' scale(.968,1.04)',easing:'ease-in-out'},
+      {offset:.76,transform:position(index-Math.sign(travel)*.011)+' scale(1.014,.994)',easing:'ease-out'},
+      {transform:position(index)}
+    ],{duration:420});
+  }
+  const choose=button=>{
+    if (button && !button.disabled) select(Number(button.dataset.days));
+  };
+  group.onclick=e=>choose(e.target.closest('button'));
+  group.onkeydown=e=>{
+    if (!['ArrowRight','ArrowLeft','Home','End'].includes(e.key)) return;
+    e.preventDefault();
+    const enabled=buttons.filter(b=>!b.disabled);
+    const i=enabled.indexOf(e.target);
+    const next=e.key==='Home'?0:e.key==='End'?enabled.length-1:i+(e.key==='ArrowRight'?1:-1);
+    const button=enabled[(next+enabled.length)%enabled.length];
+    button?.focus();
+    choose(button);
+  };
+  group.onpointerdown=e=>{
+    if (!e.isPrimary || e.button!==0 || !e.target.closest('button:enabled')) return;
+    const rect=group.getBoundingClientRect();
+    drag={id:e.pointerId,start:e.clientX,left:rect.left+3,width:(rect.width-6)/buttons.length};
+  };
+  group.addEventListener('pointermove',e=>{
+    if (!drag || drag.id!==e.pointerId) return;
+    if (!drag.moved && Math.abs(e.clientX-drag.start)<4) return;
+    if (!drag.moved) {
+      drag.moved=true;
+      group.setPointerCapture(e.pointerId);
+      group.classList.add('dragging');
+      motion?.cancel();
+    }
+    const x=Math.max(0,Math.min(buttons.length-1,(e.clientX-drag.left)/drag.width-.5));
+    drag.index=Math.round(x);
+    lens.style.transform=position(x);
+  });
+  function release(e) {
+    if (!drag || drag.id!==e.pointerId) return;
+    const {moved,index}=drag;
+    drag=null;
+    if (!moved) return;
+    group.classList.remove('dragging');
+    const button=buttons[index];
+    const target=e.type==='pointerup' && !button.disabled ? index : active;
+    if (target!==active) choose(button);
+    else move(active,true);
+  }
+  group.onpointerup=group.onpointercancel=release;
+  group.onlostpointercapture=e=>{ if (e.target===group) release(e); };
+  return n=>move(buttons.findIndex(button=>Number(button.dataset.days)===n));
+}
+function drawChart(data) {
+  if (activeChart) return activeChart.update(data);
   const lc = window.LightweightCharts;
   const panel = $('#chart');
-  // Legacy price-only reports sample a 30-day window without individual trading dates.
-  const end = Date.parse(r.date)/1000;
-  const bars = daily ? d.daily.map(b=>({time:Date.parse(b.date)/1000,value:b.close})) :
-    d.prices.map((value,i)=>({time:end-Math.round((d.prices.length-1-i)*2592000/d.prices.length),value}));
-  const data = [...new Map(bars.filter(b=>Number.isFinite(b.time)).map(b=>[b.time,b])).values()]
-    .sort((a,b)=>a.time-b.time);
-  if (data.length < 2) { panel.textContent = '可用行情不足'; return; }
-  const day = t => new Date(t*1000).toISOString().slice(0,10);
-  const last = data.at(-1);
-  const quote = daily && d.daily.findLast(b=>b.date===day(last.time));
-  const {low,high} = Number.isFinite(quote?.low) ? quote : d.quote?.date===day(last.time) ? d.quote : {};
-  const hasRange = daily && Number.isFinite(low) && Number.isFinite(high) && low<=last.value && last.value<=high;
-  const periods = daily ? [...new Set([5,20,60,data.length].filter(n=>n<=data.length))] : [7,14,30];
-  const currency = escape(d.quote?.currency || 'USD');
-  const current = latestQuote(d);
-  const change = current?.change;
+  let period=0, snapshot;
+  const day=t=>new Date(t*1000).toISOString().slice(0,10);
+  const stamp=t=>period===0 ? etTime.format(t*1000) : day(t).slice(5).replace('-','/');
   panel.innerHTML = `<div class="row quote">
     <div class="quote-copy">
-      <div class="price"><b>${last.value.toFixed(2)}</b><small>${currency}</small><span>${escape(r.symbol)}</span></div>
-      <div class="quote-date"><strong id="change" class="${direction(change)}">${change==null ? '—' : percent(change)}</strong>当日 · ${escape(current?.date || '交易日未知')}</div>
+      <div class="price"><b id="lastPrice"></b><small>USD</small><strong id="change"></strong></div>
+      <div class="quote-date" id="quoteStamp"></div>
     </div>
     <div class="period-info">
-    <div class="periods" role="group" aria-label="价格走势区间">${periods.map(n=>{
-      const all = daily && n===data.length;
-      const label = (all ? '全部 ' : '近 ') + n + (daily ? ' 个交易日' : ' 日');
-      return `<button data-days="${n}" title="${label}" aria-label="${label}">${all ? '全部' : n+'日'}</button>`;
-    }).join('')}</div>
+    <div class="periods" role="group" aria-label="价格走势区间"><span class="period-lens" aria-hidden="true"></span>${[0,5,20,60,252].map(n=>
+      `<button data-days="${n}">${n===0?'分时':n===252?'全部':n+'日'}</button>`).join('')}</div>
     <div class="period-return"><span id="interval"></span> <strong id="periodChange"></strong></div></div></div>
-    ${hasRange ? `<div class="day-range" title="当日最低价至最高价，圆点表示收盘价">
-      <span>当日价格范围</span><b>${low.toFixed(2)}</b>
-      <div class="track"><i></i></div><b>${high.toFixed(2)}</b>
-    </div>` : ''}
     <div class="plot"><div class="canvas" role="img"></div><output hidden></output></div>
     <div class="chart-note"><span>滚轮或双指缩放 · 双击复位</span>
       <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer"
          title="TradingView Lightweight Charts™ Copyright (с) 2025 TradingView, Inc. https://www.tradingview.com/">TradingView Lightweight Charts™ ↗</a>
     </div>`;
-  if (hasRange) {
-    const ratio = high>low ? (last.value-low)/(high-low) : .5;
-    $('.track').style.setProperty('--close', ratio*100+'%');
-  }
   const plot = $('.canvas'), tip = $('.plot output');
   const chart = lc.createChart(plot,{
     autoSize:true,
@@ -512,7 +677,7 @@ function drawChart(r, d, daily) {
     rightPriceScale:{borderVisible:false,scaleMargins:{top:.12,bottom:.10}},
     timeScale:{borderVisible:false,fixLeftEdge:true,fixRightEdge:true,minBarSpacing:.02,
       lockVisibleTimeRangeOnResize:true,ensureEdgeTickMarksVisible:true,
-      tickMarkFormatter:t=>day(t).slice(5).replace('-','/')},
+      tickMarkFormatter:stamp},
     crosshair:{mode:lc.CrosshairMode.Magnet,vertLine:{labelVisible:false},horzLine:{labelVisible:false}},
     handleScroll:{mouseWheel:false,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:false},
     handleScale:{axisPressedMouseMove:false,mouseWheel:true,pinch:true}
@@ -534,24 +699,47 @@ function drawChart(r, d, daily) {
     });
     series.applyOptions({lineColor:line,topColor:line+'65',bottomColor:line+'00',crosshairMarkerBackgroundColor:line});
   }
-  function selectPeriod(n) {
-    const values = data.slice(- (daily ? n : Math.ceil(n*data.length/30)));
-    periodChange = (last.value/values[0].value-1)*100;
-    const label = daily && n===data.length ? '全部' : n+'日';
-    $('#periodChange').className = direction(periodChange);
-    $('#periodChange').textContent = percent(periodChange);
-    $('#interval').textContent = label+'涨跌';
-    plot.setAttribute('aria-label',`${r.symbol} ${label}收盘价走势，${values[0].value} 至 ${last.value} ${d.quote?.currency || 'USD'}`);
-    for (const button of panel.querySelectorAll('[data-days]')) button.ariaPressed = Number(button.dataset.days)===n;
-    tip.hidden = true;
+  function selectPeriod(n,reset=true) {
+    const values=n?snapshot.daily.slice(-n):snapshot.intraday;
+    period=n;
+    const last=values.at(-1);
+    periodChange=values.length>1 ? (last.value/values[0].value-1)*100 : null;
+    const label=n===0?'分时':n===252?'全部':n+'日';
+    $('#periodChange').className=direction(periodChange);
+    $('#periodChange').textContent=periodChange==null?'':percent(periodChange);
+    $('#interval').textContent=periodChange==null?'走势数据不足':label+'涨跌';
+    plot.setAttribute('aria-label',currentSymbol+' '+label+'价格走势');
+    for (const button of panel.querySelectorAll('[data-days]')) {
+      const days=Number(button.dataset.days);
+      button.ariaPressed=String(days===n);
+      button.disabled=days===0?snapshot.intraday.length<2:snapshot.daily.length<2 || (days!==252 && days>snapshot.daily.length);
+    }
+    moveLens(n);
+    tip.hidden=true;
     retint();
+    const range=!reset && scale.getVisibleLogicalRange();
+    const previousSize=series.data().length;
     series.setData(values);
-    scale.fitContent();
+    if (range && range.to<previousSize-1) scale.setVisibleLogicalRange(range);
+    else if (range && range.from>0) scale.setVisibleLogicalRange({from:range.from+values.length-previousSize,to:range.to+values.length-previousSize});
+    else scale.fitContent();
   }
-  $('.periods').onclick = e=>{
-    const button = e.target.closest('button');
-    if (button) selectPeriod(Number(button.dataset.days));
-  };
+  function update(next) {
+    const q=next.quote;
+    const price=$('#lastPrice');
+    price.textContent=q.price?.toFixed(2) || '—';
+    price.className=$('#change').className=direction(q.changePct);
+    if (snapshot?.quote.price && q.price && snapshot.quote.price!==q.price) price.classList.add('tick');
+    $('#change').textContent=q.price?percent(q.changePct):'';
+    $('#quoteStamp').textContent=[quoteTime(q,true),q.provider,next.historyStale?'部分走势未更新':''].filter(Boolean).join(' · ');
+    const first=!snapshot || (snapshot.intraday.length<2 && next.intraday.length>=2);
+    snapshot=next;
+    const n=first && next.intraday.length>=2 ? 0 : !period && next.intraday.length<2 ? (next.daily.length>=60?60:252) :
+      period && next.daily.length<2 ? 0 : period;
+    selectPeriod(n,first || n!==period);
+  }
+  glassControls(panel);
+  const moveLens=periodControl($('.periods'),selectPeriod);
   chart.subscribeDblClick(()=>scale.fitContent());
   chart.subscribeCrosshairMove(({point,time,seriesData})=>{
     const bar = seriesData.get(series);
@@ -559,15 +747,15 @@ function drawChart(r, d, daily) {
       tip.hidden = true;
       return;
     }
-    tip.textContent = `${daily ? '' : '约 '}${day(time)}  收盘 ${bar.value.toFixed(2)} ${d.quote?.currency || 'USD'}`;
+    tip.textContent = `${period ? day(time) : stamp(time)+' ET'}  ${bar.value.toFixed(2)} USD`;
     tip.hidden = false;
     const w = tip.offsetWidth, h = tip.offsetHeight;
     const x = point.x+w+14>plot.clientWidth ? point.x-w-14 : point.x+14;
     const y = point.y>h+20 ? point.y-h-12 : point.y+14;
     tip.style.transform = `translate(${Math.max(0,x)}px,${Math.min(y,plot.clientHeight-h)}px)`;
   });
-  activeChart = {retint,remove:()=>chart.remove()};
-  selectPeriod(daily ? Math.min(60,data.length) : 30);
+  activeChart = {retint,update,remove:()=>chart.remove()};
+  update(data);
 }
 const fields = [
   ['基本面','bars','fundamentals','fundamentals_report'],
@@ -668,7 +856,7 @@ function CitationBadge(s, context, d, openOriginal) {
       date = q.date;
       detail = q.price+' '+(d.quote?.currency || 'USD')+(q.change==null?'':' · 当日 '+percent(q.change));
     }
-    target = $('#chart');
+    target = null;
   } else if (kind==='E') {
     date ||= d.date ? '报告日 '+d.date : '';
     detail = s.value ?? s.result ?? (context.trim() || label);
@@ -764,11 +952,11 @@ function linkCitations(sources,d,openOriginal) {
   }
 }
 let chartLibrary;
-function renderChart(r,d,daily) {
+function renderChart(data) {
   const panel = $('#chart');
   function paint() {
-    if (!panel.isConnected) return;
-    try { drawChart(r,d,daily); }
+    if (!panel.isConnected || currentSymbol!==data.quote.symbol) return;
+    try { drawChart(data); }
     catch (error) {
       clearChart();
       panel.textContent = '图表加载失败，请刷新后重试。';
@@ -786,29 +974,20 @@ function renderChart(r,d,daily) {
   });
   chartLibrary.then(paint,()=>{
     chartLibrary = null;
-    panel.textContent = '图表暂时无法加载，请重新打开报告。';
+    panel.textContent = '图表暂时无法加载，请重新刷新行情。';
   });
 }
 function view(r, ratingCode) {
-  clearChart();
   const d = reportData(r);
-  const title = `<div class="heading row">${logo(r.symbol)}
-    <div class="identity"><div class="row"><h1>${escape(r.symbol)}</h1><strong>${escape(r.name)}</strong>${r.demo ? '<span class="demo">模拟报告</span>':''}</div>
-    <div class="meta">${[text(d.company),text(d.exchange)].filter(Boolean).map(v => `<span>${escape(v)}</span>`).join('')}<time>${icon('calendar')}${escape(r.date)}</time></div></div>
-    </div>`;
   const summary = summaryOf(d);
   const confidence = Number.isFinite(d.confidence) && d.confidence >= 0 && d.confidence <= 100;
-  const daily = Array.isArray(d.daily) && d.daily.length>=2 && d.daily.length<=5000 &&
-    d.daily.every(b=>Number.isFinite(b?.close) && b.close>0 && /^\d{4}-\d{2}-\d{2}$/.test(b.date));
-  const withChart = daily || Array.isArray(d.prices) && d.prices.length >= 30 && d.prices.length <= 5000 &&
-    d.prices.every(v => Number.isFinite(v) && v > 0) && Number.isFinite(Date.parse(r.date));
-  const conclusion = summary || r.rating || confidence || withChart ? `<section class="summary ${withChart ? 'split':''}">
+  const conclusion = summary || r.rating || confidence || d.quarter ? `<section class="summary">
     <div class="conclusion panel"><h2>${icon('report')}核心结论${ratingBadge(ratingCode)}</h2>
     <div class="row verdict">
       ${r.rating && r.rating !== ratings[ratingCode] && !Object.hasOwn(ratings,r.rating) ? `<span>原始评级 · ${escape(r.rating)}</span>`:''}
       ${confidence ? `<div class="confidence">置信度 <b>${d.confidence}%</b><meter min="0" max="100" value="${d.confidence}"></meter></div>`:''}
     </div>
-    ${prose(summary)}</div>${withChart ? '<div id="chart" class="panel"></div>':''}${financialStrip(d.quarter)}</section>` : '';
+    ${prose(summary)}</div>${financialStrip(d.quarter)}</section>` : '';
   function caseFor(bull, value) {
     const lines = (Array.isArray(value) ? value : [value]).flatMap(points);
     return `<div class="case ${bull ? 'up bull':'down bear'}">
@@ -839,19 +1018,18 @@ function view(r, ratingCode) {
       <span class="grow"></span><span class="expand">展开</span><span class="collapse">收起</span>${icon('down')}</summary>
     ${d.model ? `<p>${escape(d.model)}</p>` : ''}
     ${sources.length ? '' : '<p>未提供可核查的引用，请独立核实。</p>'}
-    ${daily && d.quote ? `<p>图表保留 ${d.daily.length} 个交易日的日线。提供给模型的行情摘要包含最新交易日数据和可计算的均线。</p>` : ''}
+    ${d.daily?.length && d.quote ? `<p>本版研报引用 ${d.daily.length} 个交易日的日线。提供给模型的行情摘要包含最新交易日数据和可计算的均线。</p>` : ''}
     ${sources.filter(s=>!/^N\d+$/.test(s.id)).map(s=>sourceRow(s)).join('')}
     ${sources.some(s=>/^N\d+$/.test(s.id)) ? '<h3>相关新闻 · 仅标题</h3>'+sources.filter(s=>/^N\d+$/.test(s.id)).map(s=>sourceRow(s)).join('') : ''}
     ${Array.isArray(d.issues)&&d.issues.length ? `<p>数据提示 · ${escape(d.issues.join('，'))}</p>` : ''}
     ${d.missingCitations?.length ? '<p>部分引用未匹配到数据记录。</p>' : ''}
     ${structured && r.html ? `<details><summary>查看完整回答${icon('down')}</summary><div class="markdown">${r.html}</div></details>` : ''}
   </details>` : '';
-  $('#report').innerHTML = title + (structured || fallback) + evidence +
+  $('#report').innerHTML = (structured || fallback) + evidence +
     `<footer>免责声明 · ${r.demo ? '本报告为模拟示例，价格及分析均为虚构。':''}内容仅供研究参考，不构成投资建议。投资有风险，决策需谨慎。</footer>`;
   hideCitation();
   const openOriginal = id=>originalPanel(r,sources,id);
   linkCitations(sources,d,openOriginal);
-  if (withChart) renderChart(r,d,daily);
   $('#source').onclick = () => openOriginal('');
   $('#deleteReport').onclick = () => confirmDelete(r);
   $('#save').onclick = () => {
@@ -862,27 +1040,7 @@ function view(r, ratingCode) {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
 }
-async function openReport(name) {
-  selected = name;
-  reportActions(false);
-  sidebar(false);
-  renderList();
-  try {
-    const r = await readDetail(name);
-    if (name !== selected) return;
-    const item = list.find(item=>item.filename===name);
-    enrich(item,r);
-    const row = $('.entry[aria-current=true]');
-    if (row) showQuote(row, item);
-    view(r,item.ratingCode);
-    reportActions(true);
-    $('main').scrollTop = 0;
-  } catch (err) {
-    if (name === selected) { clearChart(); $('#report').textContent = err.message; }
-  }
-}
 async function boot() {
-  for (const [code,label] of Object.entries(ratings)) $('#rating').add(new Option(label,code));
   if (desktop) $('#modal').addEventListener('close', () => $('#body').replaceChildren());
   if (guest) {
     $('.status').innerHTML = '<i></i>访客模式';

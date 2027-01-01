@@ -4,7 +4,9 @@ import { readdir, readFile, lstat, unlink } from 'node:fs/promises';
 import { join, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import MarkdownIt from 'markdown-it';
-import { newsService } from './news.mjs';
+import { ticker, ratingOf, watchlist } from './watchlist.mjs';
+import { stockMarket } from './stocks.mjs';
+import { newsService, recentNews } from './news.mjs';
 import { macroService } from './macro.mjs';
 import { analysisTasks, AnalysisError } from './analysis.mjs';
 
@@ -41,8 +43,9 @@ async function readReport(dir, filename, full = false) {
       || stem.replace(date || '', '').replace(/^[-_ ]+|[-_ ]+$/g, '') || stem,
     date: [wrappedDate, state?.date, state?.trade_date, date].find(validDate) || stat.mtime.toISOString().slice(0,10),
     name: str(state?.name), rating: str(state?.rating), demo: state?.demo === true,
-    createdAt: str(state?.createdAt),
+    createdAt: str(state?.createdAt), ratingCode: '',
   };
+  info.ratingCode = ratingOf(info,str(state?.summary) || str(state?.final_trade_decision) || str(state?.investment_plan));
   if (!full) return info;
   const markdown = json ? str(state?.answer) : raw;
   return { ...info, content: json && !invalid ? data : raw, raw, html: markdown ? md.render(markdown) : undefined };
@@ -50,14 +53,19 @@ async function readReport(dir, filename, full = false) {
 
 async function listReports(dir) {
   const reports = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  const files=await readdir(dir,{withFileTypes:true}).catch(error=>{
+    if (error.code==='ENOENT') return [];
+    throw error;
+  });
+  for (const entry of files) {
     if (!entry.isFile() || !validName(entry.name)) continue;
     const info = await readReport(dir, entry.name).catch(e => {
       if (e.code !== 'ENOENT') throw e;
     });
     if (info) reports.push(info);
   }
-  return reports.sort((a,b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt) || a.filename.localeCompare(b.filename));
+  const generated = r => Date.parse(r.createdAt) || Date.parse(r.date);
+  return reports.sort((a,b) => generated(b)-generated(a) || a.filename.localeCompare(b.filename));
 }
 
 async function jsonBody(req,send,limit=2048) {
@@ -75,18 +83,20 @@ async function jsonBody(req,send,limit=2048) {
 async function newAnalysis(req, send, tasks, visitor, guests, savedKey) {
   const job = await jsonBody(req,send);
   if (job===undefined) return;
-  if (!/^[A-Z0-9][A-Z0-9.-]{0,14}$/i.test(str(job?.symbol)) ||
+  if (!ticker(job?.symbol) ||
       !validDate(job?.date))
     return send(400, { error: '请填写有效的标的代码和分析日期' });
   if (guests && !guests.allow(visitor))
     return send(429,{error:'当前分析较多，请稍后再试。'});
-  tasks.start(job.symbol.trim().toUpperCase(), job.date, send, job.apiKey || savedKey);
+  tasks.start(ticker(job.symbol), job.date, send, job.apiKey || savedKey);
 }
 
 export function dashboard(reportDir = join(root, 'reports'), options) {
   const guests = options?.guests;
-  const macro = guests ? null : macroService(reportDir, options, ()=>listReports(reportDir));
-  const news = guests ? null : newsService(reportDir, options, ()=>listReports(reportDir), validDate);
+  const localWatch = guests ? null : watchlist(reportDir,listReports);
+  const market = stockMarket(options?.macroFetch);
+  const macro = guests ? null : macroService(reportDir, options, localWatch.update);
+  const news = guests ? null : newsService(reportDir, options, localWatch.update, validDate);
   const localTasks = guests ? null : analysisTasks(reportDir, options);
   return createServer(async (req, res) => {
     res.setHeader('Referrer-Policy','no-referrer');
@@ -140,6 +150,26 @@ export function dashboard(reportDir = join(root, 'reports'), options) {
       } else if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host) ||
           (req.headers.origin && req.headers.origin !== 'http://' + host))
         return send(403, {error:'仅支持本机同源请求'});
+      const watch = visitor ? (visitor.watch ??= watchlist(dir,listReports)) : localWatch;
+      const invalid = () => send(400,{error:'请输入有效的股票代码'});
+      if (path==='/api/watchlist') {
+        if (req.method==='GET') return send(200,await watch.entries());
+        if (req.method==='POST') {
+          const body=await jsonBody(req,send);
+          if (body===undefined) return;
+          const symbol=ticker(body.symbol);
+          if (!symbol) return invalid();
+          await watch.update(symbol);
+          return send(200,{symbol});
+        }
+        return send(405,{error:'不支持该请求方法'});
+      }
+      if (req.method==='DELETE' && path.startsWith('/api/watchlist/')) {
+        const symbol=ticker(decodeURIComponent(path.slice('/api/watchlist/'.length)));
+        if (!symbol) return invalid();
+        await watch.update('',symbol);
+        return send(200,{removed:symbol});
+      }
       const savedKey = options?.desktopToken ? req.headers['x-desktop-key'] : undefined;
       if (path==='/api/macro' || path.startsWith('/api/macro/')) {
         if (!macro) return send(403,{error:'宏观看板仅限本地使用。'});
@@ -164,6 +194,25 @@ export function dashboard(reportDir = join(root, 'reports'), options) {
       }
       if (req.method !== 'GET') return send(405, { error: '不支持该请求方法' });
       if (path === '/api/tasks/current') return send(200, tasks.get());
+      const params = new URL(req.url,'http://localhost').searchParams;
+      if (path==='/api/quotes/batch') {
+        const symbols=[...new Set((params.get('symbols') || '').split(',').map(ticker))];
+        if (symbols.some(s=>!s) || symbols.length>100) return invalid();
+        return send(200,await market.batch(symbols,params.has('force')));
+      }
+      const live=path.match(/^\/api\/stocks\/([^/]+)\/live$/);
+      if (live) {
+        const symbol=ticker(decodeURIComponent(live[1]));
+        if (!symbol) return invalid();
+        const [data,news]=await Promise.all([market.live(symbol,params.has('force')),
+          guests ? [] : recentNews(dir,symbol).catch(()=>[])]);
+        return send(200,{...data,news});
+      }
+      if (path.startsWith('/api/reports/by-symbol/')) {
+        const symbol=ticker(decodeURIComponent(path.slice('/api/reports/by-symbol/'.length)));
+        if (!symbol) return invalid();
+        return send(200,(await listReports(dir)).filter(r=>ticker(r.symbol)===symbol));
+      }
       if (path === '/api/reports') {
         return send(200, await listReports(dir));
       }
