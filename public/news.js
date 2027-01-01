@@ -1,10 +1,15 @@
 const loadNews = (() => {
   const date = $('#newsDate'), brief = $('#newsBrief'), feed = $('#newsFeed'), mood = $('#newsMood');
+  let remote = Boolean(desktop), fetching = false;
+  const sourceButton = $('#newsSource');
+  function displaySource() {
+    $('.news-actions').hidden = guest || remote;
+    $('.watch-toggle').hidden = guest || remote;
+    sourceButton.textContent = remote ? '本机研报' : '公开晨报';
+  }
+  displaySource();
   if (guest) {
     $('#syncSettings').hidden = true;
-    $('#newsPaste').disabled = true;
-    brief.textContent = '研报同步仅限本机使用。';
-    return ()=>{};
   }
   const categories = {all:'全部',bullish:'利好',bearish:'利空',filing:'公告'};
   const moods = {bullish:'偏多',neutral:'中性',bearish:'偏空',cautious:'谨慎'};
@@ -34,8 +39,8 @@ const loadNews = (() => {
     return line;
   }
   function renderFeed() {
-    const watch = new Map(list.map(r=>[r.symbol,r]));
-    const rows = (current?.feedItems || []).filter(i=>!$('#onlyWatched').checked || watch.has(i.ticker));
+    const watch = new Map(guest || remote ? [] : list.map(r=>[r.symbol,r]));
+    const rows = (current?.feedItems || []).filter(i=>guest || remote || !$('#onlyWatched').checked || watch.has(i.ticker));
     for (const [key,label] of Object.entries(categories)) {
       const button = $('.news-filters [data-filter="'+key+'"]');
       button.ariaPressed = String(key===filter);
@@ -72,9 +77,14 @@ const loadNews = (() => {
     $('#newsRaw').title = current?.hasPdf ? '打开已归档 PDF' : current?.status==='pending' ? '正在处理研报' : '查看原文';
     $('#newsRemove').disabled = !current || current.status==='pending';
     mood.hidden = current?.status!=='ready';
-    $('#newsTime').textContent = current ? (current.source==='manual'?'手动导入':'Gemini')+' · '+
+    if (guest || remote) $('#newsTime').textContent = current ? current.reportDate+' · 只读' : '';
+    else $('#newsTime').textContent = current ? (current.source==='manual'?'手动导入':'Gemini')+' · '+
       new Date(current.importedAt).toLocaleString('zh-CN',{hour12:false})+' 同步' : '';
     if (!current) {
+      if (guest || remote) {
+        brief.textContent = '暂无可展示的晨报，请稍后刷新。';
+        return;
+      }
       brief.innerHTML = '<p>在 Gemini 最新回复中打开研报同步助手，或 <button class="inline-import">手动导入研报</button>。</p>';
       $('.inline-import').onclick = paste;
       return;
@@ -99,13 +109,33 @@ const loadNews = (() => {
   }
 
   async function sync(selectedDate='', force=false) {
+    if (remote && fetching) return;
     const token = ++request;
     try {
+      if (desktop && remote) {
+        fetching = true;
+        sourceButton.hidden = false;
+        if (!current) $('#newsTime').textContent = '正在读取晨报…';
+        const result = await api('/api/public-brief').finally(()=>{fetching=false;});
+        if (token!==request) return;
+        if (result.publisher) {
+          remote = false;
+          sourceButton.hidden = true;
+          displaySource();
+        } else {
+          if (current?.importedAt!==result.brief?.importedAt) filter='all';
+          current = result.brief;
+          render();
+          $('#newsTime').textContent = (current?.reportDate || '')+
+            (result.offline ? (current ? ' · 离线缓存' : '暂时无法连接，请稍后刷新') : ' · 公开晨报');
+          return;
+        }
+      }
       const meta = await api('/api/news/dates?sync=1');
       if (token!==request) return;
       const arrived = snapshot && meta.importedAt>snapshot.importedAt;
       const done = snapshot?.pending && !meta.pending && snapshot.importedAt===meta.importedAt;
-      if (!force && !arrived && !done && !snapshot?.pending && snapshot?.importedAt===meta.importedAt &&
+      if (!force && !arrived && !done && !snapshot?.pending && snapshot?.publication===meta.publication && snapshot?.importedAt===meta.importedAt &&
           snapshot.dates.join()===meta.dates.join() && current?.status!=='pending') return;
       const target = selectedDate || ((arrived||done) ? meta.reportDate : current?.reportDate);
       const day = meta.dates.includes(target)?target:meta.dates[0];
@@ -118,6 +148,7 @@ const loadNews = (() => {
       current = data;
       snapshot = meta;
       render();
+      if (meta.publication) $('#newsTime').textContent += (current ? ' · ' : '')+meta.publication;
       if ((arrived||done) && data && data.status!=='pending' && data.reportDate===meta.reportDate)
         toast(data.source==='gemini'?'已同步最新 Gemini 每日研报':'研报已导入');
     } catch (e) {
@@ -211,8 +242,30 @@ const loadNews = (() => {
       }
     };
   }
+  if (guest) return async ()=>{
+    const token = ++request;
+    try {
+      const latest = await api('/api/shared-brief');
+      if (token!==request) return;
+      current = latest;
+      render();
+    } catch (error) {
+      if (token!==request) return;
+      current = null;
+      render();
+      brief.textContent = error.message;
+    }
+  };
+  sourceButton.onclick = ()=>{
+    remote = !remote;
+    current = null;
+    filter = 'all';
+    displaySource();
+    render();
+    sync('',true);
+  };
   $('#newsPaste').onclick = paste;
-  const check = ()=>{if (!document.hidden) sync();};
+  const check = ()=>{if (!document.hidden && (!remote || !$('#headlines').hidden)) sync();};
   window.addEventListener('focus',check);
   document.addEventListener('visibilitychange',check);
   setInterval(()=>{if (!$('#headlines').hidden || snapshot?.pending) check();},8000);

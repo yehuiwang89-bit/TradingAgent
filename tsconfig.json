@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "noEmit": true, "allowJs": true, "checkJs": true, "skipLibCheck": true,
+    "module": "NodeNext", "target": "ES2023", "rootDirs": [".", "desktop"]
+  },
+  "files": ["server.mjs", "desktop/main.mjs", "guests.mjs", "share.mjs"]
+}

@@ -1,12 +1,55 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { dashboard } from './server.mjs';
+import {cloudNews} from './cloud-news.mjs';
+import { guestSessions } from './guests.mjs';
+
+test('新分享只允许已登录访客读取最新结构化晨报',async t=>{
+  const folder = await mkdtemp(join(tmpdir(),'shared-news-'));
+  const guests = guestSessions();
+  const server = dashboard(null,{guests,sharedNewsDir:folder}).listen(0,'127.0.0.1');
+  t.after(async ()=>{
+    server.close();
+    guests.close();
+    await rm(folder,{recursive:true,force:true});
+  });
+  await once(server,'listening');
+  const base = 'http://127.0.0.1:'+server.address().port;
+  const origin = 'https://127.0.0.1:'+server.address().port;
+  const headers = {origin,'x-forwarded-proto':'https'};
+  const get = (path='/api/shared-brief',method='GET')=>fetch(base+path,{headers,method});
+  const enter = invite=>fetch(base+'/api/enter',{method:'POST',headers:{...headers,'x-invite':invite}});
+  const previous = guestSessions();
+  const old = new URL(previous.publish(origin)).hash.slice(1);
+  previous.close();
+  const invite = new URL(guests.publish(origin)).hash.slice(1);
+  assert.equal((await enter(old)).status,403);
+  assert.equal((await get()).status,401);
+  headers.cookie = (await enter(invite)).headers.get('set-cookie').split(';')[0];
+  assert.equal(await (await get()).json(),null);
+  const save = (date,status,headline)=>writeFile(join(folder,date+'_1798750800000_'+randomUUID()+'.json'),
+    JSON.stringify({status,rawMarkdown:'private',citations:['private'],
+      morningBrief:{headline,summaryBullets:[{text:'要点',citationIds:['private']}],keyWatch:[],regime:'neutral'},
+      feedItems:[{ticker:'ABC',title:'消息',citationIds:['private'],extra:'private'}]}));
+  await save('2026-12-30','ready','历史');
+  await save('2026-12-31','ready','今日');
+  const result = await (await get()).json();
+  assert.equal(result.morningBrief.headline,'今日');
+  assert.equal(result.feedItems[0].ticker,'ABC');
+  assert.doesNotMatch(JSON.stringify(result),/private|历史/);
+  for (const path of ['/api/news/dates','/api/news/pdf','/api/news/by-date?date=2026-12-30'])
+    assert.equal((await get(path)).status,403);
+  assert.equal((await get('/api/shared-brief?date=2026-12-30')).status,404);
+  assert.equal((await get('/api/shared-brief','DELETE')).status,404);
+  await save('2027-01-01','fallback','private');
+  assert.equal(await (await get()).json(),null);
+});
 
 const origin = 'chrome-extension://'+'a'.repeat(32);
 const entry = {
@@ -48,6 +91,59 @@ async function setup(t, model, config={}) {
   });
   return {dir,request,post};
 }
+
+test('发布端仅上传最新结构化数据，断网后重试，读者导入留在本机',async t=>{
+  const imported=[];
+  const {post,dir}=await setup(t,()=>JSON.stringify(valid),{
+    cloud:{publisher:true,imported:async data=>{imported.push(data);}}
+  });
+  const sent=[];
+  const publish=async brief=>{
+    sent.push(brief);
+    if (sent.length===1) throw new Error('offline');
+  };
+  const root=join(dir,'owner');
+  const archive=join(root,'data','news_briefs');
+  await mkdir(archive,{recursive:true});
+  await writeFile(join(root,'publish-brief.enabled'),'');
+  const cloud=cloudNews(root,publish);
+  await post(entry);
+  assert.equal(imported.length,1);
+  const [data]=imported;
+  const name=data.reportDate+'_'+Date.parse(data.importedAt)+'_'+randomUUID()+'.json';
+  await writeFile(join(archive,name),JSON.stringify(data));
+  await cloud.imported(data);
+  assert.match(cloud.status(),/失败/);
+  await cloud.retry();
+  assert.equal(sent.length,2);
+  assert.equal(sent[1].morningBrief.headline,valid.morningBrief.headline);
+  assert.doesNotMatch(JSON.stringify(sent),/rawMarkdown|example.org|pageUrl|citations|N1/);
+  await cloudNews(dir,publish).imported(data);
+  assert.equal(sent.length,2);
+});
+
+test('公开晨报免登录读取，清除上传内容外的字段并支持离线重启',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'reader-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const asset={id:1,state:'uploaded',size:2048,name:'brief-2026-05-01-1777593600000.json'};
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async (_url,options)=>{
+    assert.equal(options.headers?.Authorization,undefined);
+    if (++calls>2) throw new Error('offline');
+    if (calls===1) return Response.json({assets:[asset]});
+    const data=JSON.parse(JSON.stringify(valid));
+    for (const row of [...data.morningBrief.summaryBullets,...data.feedItems]) row.citationIds=[];
+    return Response.json({...data,status:'ready',reportDate:entry.reportDate,
+      importedAt:new Date(1777593600000).toISOString(),rawMarkdown:'private'});
+  });
+  const reader=cloudNews(root);
+  const latest=await reader.read();
+  assert.equal(latest.brief.feedItems.length,1);
+  assert.doesNotMatch(JSON.stringify(latest),/private|invented/);
+  await reader.read();
+  assert.equal(calls,2);
+  assert.deepEqual(await cloudNews(root).read(),{...latest,offline:true});
+});
 
 test('自动补传按日期和正文去重，不重复拆解，手动更新仍保留版本',async t=>{
   let calls=0;

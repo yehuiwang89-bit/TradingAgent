@@ -6,12 +6,13 @@ import { fileURLToPath } from 'node:url';
 import MarkdownIt from 'markdown-it';
 import { ticker, ratingOf, watchlist } from './watchlist.mjs';
 import { stockMarket } from './stocks.mjs';
-import { newsService, recentNews } from './news.mjs';
+import { newsService, recentNews, sharedBrief } from './news.mjs';
 import { macroService } from './macro.mjs';
 import { analysisTasks, AnalysisError } from './analysis.mjs';
+import { appDir as root, dataDir, initializeData } from './paths.mjs';
+import { systemUpdates } from './updater.mjs';
 
-const root = fileURLToPath(new URL('.', import.meta.url));
-const assets = new Set(['index.html', 'app.js', 'macro.js', 'news.js', 'style.css', 'tesla.svg', 'nvidia.svg', 'spacex.svg', 'spcx.png', 'bull.svg', 'bear.svg', 'logo.svg']);
+const assets = new Set(['index.html', 'app.js', 'updates.js', 'macro.js', 'news.js', 'style.css', 'tesla.svg', 'nvidia.svg', 'spacex.svg', 'spcx.png', 'bull.svg', 'bear.svg', 'logo.svg']);
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png':'image/png' };
 const md = new MarkdownIt({ html: false }).disable(['link', 'image', 'autolink']);
 const validName = name => !/^[.]|[\\/:?\x00-\x1f]/.test(name) && /\.(md|markdown|json)$/i.test(name);
@@ -91,12 +92,15 @@ async function newAnalysis(req, send, tasks, visitor, guests, savedKey) {
   tasks.start(ticker(job.symbol), job.date, send, job.apiKey || savedKey);
 }
 
-export function dashboard(reportDir = join(root, 'reports'), options) {
+export function dashboard(reportDir = join(dataDir, 'reports'), options = undefined) {
+  const data = reportDir === join(dataDir,'reports') ? join(dataDir,'data') : undefined;
+  const newsRoot = data ?? reportDir;
+  const system = systemUpdates(options);
   const guests = options?.guests;
-  const localWatch = guests ? null : watchlist(reportDir,listReports);
+  const localWatch = guests ? null : watchlist(reportDir,listReports,data);
   const market = stockMarket(options?.macroFetch);
   const macro = guests ? null : macroService(reportDir, options, localWatch.update);
-  const news = guests ? null : newsService(reportDir, options, localWatch.update, validDate);
+  const news = guests ? null : newsService(newsRoot, options, localWatch.update, validDate);
   const localTasks = guests ? null : analysisTasks(reportDir, options);
   return createServer(async (req, res) => {
     res.setHeader('Referrer-Policy','no-referrer');
@@ -150,6 +154,21 @@ export function dashboard(reportDir = join(root, 'reports'), options) {
       } else if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host) ||
           (req.headers.origin && req.headers.origin !== 'http://' + host))
         return send(403, {error:'仅支持本机同源请求'});
+      if (path.startsWith('/api/system/')) {
+        if (guests) return send(403,{error:'仅限本机使用'});
+        if (path==='/api/system/apply-update' && localTasks?.get()?.status==='running')
+          return send(409,{error:'请等待当前研报完成后再更新。'});
+        return await system(path,req.method,send,()=>jsonBody(req,send,4096));
+      }
+      if (options?.desktopToken && options.cloud && path==='/api/public-brief' && req.method==='GET') {
+        const cloud = options.cloud;
+        return send(200,cloud.publisher ? {publisher:true,state:cloud.status()} : await cloud.read());
+      }
+      if (visitor && path==='/api/shared-brief' && options.sharedNewsDir) {
+        if (req.method!=='GET' || req.url!==path) return missing();
+        try { return send(200,await sharedBrief(options.sharedNewsDir)); }
+        catch { return send(503,{error:'晨报暂时无法读取，请稍后刷新。'}); }
+      }
       const watch = visitor ? (visitor.watch ??= watchlist(dir,listReports)) : localWatch;
       const invalid = () => send(400,{error:'请输入有效的股票代码'});
       if (path==='/api/watchlist') {
@@ -205,7 +224,7 @@ export function dashboard(reportDir = join(root, 'reports'), options) {
         const symbol=ticker(decodeURIComponent(live[1]));
         if (!symbol) return invalid();
         const [data,news]=await Promise.all([market.live(symbol,params.has('force')),
-          guests ? [] : recentNews(dir,symbol).catch(()=>[])]);
+          guests ? [] : recentNews(newsRoot,symbol).catch(()=>[])]);
         return send(200,{...data,news});
       }
       if (path.startsWith('/api/reports/by-symbol/')) {
@@ -248,5 +267,6 @@ export function dashboard(reportDir = join(root, 'reports'), options) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 8767);
+  await initializeData();
   dashboard().listen(port, '127.0.0.1', () => console.log('TradingAgents  http://127.0.0.1:' + port));
 }

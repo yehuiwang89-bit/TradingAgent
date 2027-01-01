@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, rename, unlink, writeFile, mkdtemp, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { dataDir, envFile as defaultEnv } from './paths.mjs';
 import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseEnv } from 'node:util';
@@ -62,16 +62,16 @@ function modelKeys(envFile, guest, guestKey) {
     keys = {DEEPSEEK_API_KEY:guestKey.trim()};
   } else {
     try { keys = parseEnv(readFileSync(envFile,'utf8')); }
-    catch { throw new AnalysisError('请从 .env.example 创建项目根目录的 .env 文件。'); }
+    catch { throw new AnalysisError('请从 .env.example 创建用户数据目录的 .env 文件。'); }
   }
   if (!keys.DEEPSEEK_API_KEY?.trim())
-    throw new AnalysisError('请在项目根目录 .env 中填写 DEEPSEEK_API_KEY，保存后重试。');
+    throw new AnalysisError('请在用户数据目录 .env 中填写 DEEPSEEK_API_KEY，保存后重试。');
   return keys;
 }
 
 // A single JSON completion keeps imported text out of CLI arguments and tool execution.
 export async function newsCompletion(options, prompt, input) {
-  const keys = modelKeys(options?.envFile ?? new URL('.env',import.meta.url), options?.guest, options?.newsKey?.());
+  const keys = modelKeys(options?.envFile ?? defaultEnv, options?.guest, options?.newsKey?.());
   const response = await fetch('https://api.deepseek.com/chat/completions', {
     method:'POST', redirect:'error', signal:AbortSignal.timeout(90000),
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+keys.DEEPSEEK_API_KEY.trim()},
@@ -93,7 +93,7 @@ function modelConfig(envFile, command, guest, guestKey) {
     PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, USERPROFILE: process.env.USERPROFILE,
     HOME: process.env.HOME, TEMP: process.env.TEMP, TMP: process.env.TMP, APPDATA: process.env.APPDATA,
     LOCALAPPDATA: process.env.LOCALAPPDATA, TRADINGAGENTS_NO_UPDATE_CHECK:'1', TRADINGAGENTS_SYNC:'off',
-    TRADINGAGENTS_HOME:join(homedir(), '.tauric', 'tradingagents-dashboard'),
+    TRADINGAGENTS_HOME:join(dataDir,'.tauric','tradingagents-dashboard'),
     DEEPSEEK_API_KEY: keys.DEEPSEEK_API_KEY.trim(), TAURIC_API_KEY: keys.TAURIC_API_KEY?.trim() || undefined
   };
   return {cli, env};
@@ -114,7 +114,7 @@ async function withProfile(dir, guest, env, callback) {
 }
 
 export async function analyzeMacro(dir, options, key, prompt) {
-  const {cli, env} = modelConfig(options?.envFile ?? new URL('.env',import.meta.url), options?.command, options?.guest, key);
+  const {cli, env} = modelConfig(options?.envFile ?? defaultEnv, options?.command, options?.guest, key);
   const result = await withProfile(dir, true, env, cwd=>invokeModel({tools:0},cli,env,prompt,cwd));
   return result.answer;
 }
@@ -187,7 +187,7 @@ async function saveReport(task, dir, env, result, data) {
 }
 
 // One local analysis at a time. Only the most recent task is held in memory.
-export function analysisTasks(dir, {envFile = new URL('.env', import.meta.url), command = undefined, collect = publicData, guest = false} = {}) {
+export function analysisTasks(dir, {envFile = defaultEnv, command = undefined, collect = publicData, guest = false} = {}) {
   let current = null;
   return {
     get: () => current,

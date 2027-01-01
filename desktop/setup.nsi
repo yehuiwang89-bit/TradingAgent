@@ -3,12 +3,12 @@ Unicode true
 !include "x64.nsh"
 !define APP "TradingAgent"
 !define REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\TradingAgent"
-Name "TradingAgent 2.0"
-OutFile "..\dist\TradingAgent-Setup-2.0.0-x64.exe"
+Name "TradingAgent ${VERSION}"
+OutFile "..\dist\TradingAgent-Setup-${VERSION}-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\TradingAgent"
 RequestExecutionLevel user
-SetCompressor /SOLID lzma
-SetCompressorDictSize 16
+SetCompressor zlib
+
 !define MUI_ICON "..\dist\TradingAgent.ico"
 !define MUI_UNICON "..\dist\TradingAgent.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\TradingAgent.exe"
@@ -31,15 +31,17 @@ FunctionEnd
 Section
   SetOutPath "$INSTDIR"
   File /r "..\dist\win-x64\*"
+!ifndef TEST_INSTALL
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\TradingAgent.lnk" "$INSTDIR\TradingAgent.exe"
   CreateShortcut "$SMPROGRAMS\TradingAgent.lnk" "$INSTDIR\TradingAgent.exe"
   WriteRegStr HKCU "${REG}" "DisplayName" "TradingAgent"
-  WriteRegStr HKCU "${REG}" "DisplayVersion" "2.0.0"
+  WriteRegStr HKCU "${REG}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${REG}" "DisplayIcon" "$INSTDIR\TradingAgent.exe"
   WriteRegStr HKCU "${REG}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${REG}" "NoModify" 1
   WriteRegDWORD HKCU "${REG}" "NoRepair" 1
+!endif
 SectionEnd
 
 Section "Uninstall"
@@ -51,7 +53,6 @@ Section "Uninstall"
   Delete "$INSTDIR\Microsoft.Web.WebView2.WinForms.dll"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\Uninstall.exe"
-  Delete "$LOCALAPPDATA\TradingAgent\deepseek.bin"
   IfFileExists "$INSTDIR\app\main.mjs" 0 +2
   RMDir /r "$INSTDIR\app"
   RMDir "$INSTDIR"

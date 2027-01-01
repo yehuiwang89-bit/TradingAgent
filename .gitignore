@@ -23,7 +23,16 @@ credentials.*
 
 # Local reports, databases and sharing state
 reports/*
-/data/watchlist.json*
+/data/
+/logs/
+/.migrated
+/sources/
+/deepseek.bin
+/updates/
+/publish-brief.enabled
+/pending-brief.json
+/public-brief.json
+/public-brief.json.tmp
 !/reports/.gitkeep
 .cache/
 cache/

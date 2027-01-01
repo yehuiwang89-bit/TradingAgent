@@ -24,9 +24,7 @@ export function ratingOf(r, summary = '') {
   return matches[0].endsWith('多') ? 'bullish' : matches[0].endsWith('空') ? 'bearish' : 'neutral';
 }
 
-// Store inside the owner's (or guest's) report root but outside the report file index.
-export function watchlist(dir, readReports) {
-  const folder = join(dir,'data');
+export function watchlist(dir, readReports, folder = join(dir,'data')) {
   const path = join(folder,'watchlist.json');
   let queue = Promise.resolve();
   async function change(add, remove) {

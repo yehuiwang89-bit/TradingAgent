@@ -34,14 +34,14 @@ function sources(items) {
 
 const numbers = text=>text.replace(/(\d),(?=\d{3}\b)/g,'$1').match(/[+−-]?\d+(?:\.\d+)?%?/g) || [];
 function structure(result, raw, citations) {
-  const allowed = new Set(numbers(raw.replace(/https?:\/\/[^\s)]+|\[N\d+\]/gi,'')));
+  const allowed = raw===null ? null : new Set(numbers(raw.replace(/https?:\/\/[^\s)]+|\[N\d+\]/gi,'')));
   const ids = new Set(citations.map(c=>c.id));
   function check(condition) {
     if (!condition) throw new Error('Invalid brief');
   }
   function text(value) {
     check(typeof value==='string' && value.trim() && value.length<=600 && !/https?:|www\.|\[N\d+\]/i.test(value));
-    check(numbers(value).every(v=>allowed.has(v)));
+    if (allowed) check(numbers(value).every(v=>allowed.has(v)));
     return value.trim();
   }
   function refs(item) {
@@ -74,6 +74,30 @@ async function archiveFiles(folder) {
     return (await readdir(folder,{withFileTypes:true})).filter(f=>f.isFile() && archiveName.test(f.name))
       .map(f=>f.name).sort().reverse();
   } catch (err) { if (err.code==='ENOENT') return []; throw err; }
+}
+
+export function publicBrief(data) {
+  const {reportDate,importedAt} = data;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(reportDate) || !Number.isFinite(Date.parse(importedAt)))
+    throw new Error('Invalid brief date');
+  return {reportDate,importedAt,status:'ready',...structure(data,null,[])};
+}
+
+export async function sharedBrief(folder) {
+  const [name] = await archiveFiles(folder);
+  if (!name) return null;
+  const data = JSON.parse(await readFile(join(folder,name),'utf8'));
+  if (data.status !== 'ready') return null;
+  const {regime,headline,keyWatch,summaryBullets} = data.morningBrief;
+  return {
+    reportDate:name.slice(0,10),
+    importedAt:new Date(Number(name.slice(11,24))).toISOString(),
+    status:'ready',
+    morningBrief:{regime,headline,keyWatch,
+      summaryBullets:summaryBullets.map(({text})=>({text,citationIds:[]}))},
+    feedItems:data.feedItems.map(({ticker,category,companyName,title,summary})=>
+      ({ticker,category,companyName,title,summary,citationIds:[]}))
+  };
 }
 
 export async function recentNews(dir,symbol) {
@@ -139,6 +163,8 @@ export function newsService(dir, options, readSymbols, validDate) {
       }
       if (printing) Object.assign(finished,await printing);
       await store(name,finished);
+      if (finished.status==='ready' && options?.cloud?.publisher)
+        await options.cloud.imported(finished);
       return finished;
     } finally { active.delete(name); }
   }
@@ -256,6 +282,7 @@ export function newsService(dir, options, readSymbols, validDate) {
       if (!searchParams.has('sync')) return send(200,dates);
       const newest = names.reduce((a,b)=>a.slice(11,24)>b.slice(11,24)?a:b,'');
       return send(200,{dates,reportDate:newest.slice(0,10),pending:active.has(newest),
+        publication:options?.cloud?.publisher ? options.cloud.status() : undefined,
         importedAt:newest && new Date(Number(newest.slice(11,24))).toISOString()});
     }
     if (action==='latest' || action==='by-date') {

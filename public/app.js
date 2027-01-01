@@ -132,7 +132,7 @@ $('#help').onclick = () => modal('使用说明', guest ? `<p>点击「新建分�
   <p>这是临时分享。报告保存在分享者电脑上，按浏览器会话隔离。分享者可访问本机文件，请只在信任分享者时使用。</p>
   <p>会话或分享结束后可能无法再查看报告，请及时下载。</p>` : `<p>在自选股中输入代码，按回车或点 + 加入。行情自动刷新，移除自选会保留全部历史版本。</p>
   <p>将 UTF-8 的 JSON 或 Markdown 文件放进 <code>reports/</code>，推荐用 <code>代码_YYYY-MM-DD.md</code> 命名。加入对应代码即可查看归档。</p>
-  <p>生成或更新 AI 研报会通过本地 TradingAgents 调用 DeepSeek 并消耗额度，请先在项目 .env 配置密钥。</p>`);
+  <p>生成或更新 AI 研报会通过本地 TradingAgents 调用 DeepSeek 并消耗额度，请先在用户数据目录的 .env 配置密钥。</p>`);
 if (desktop) {
   desktop.addEventListener('message', ({data}) => {
     hasSavedKey = data === 'saved';
@@ -144,7 +144,7 @@ if (desktop) {
       <p>报告保存在这台电脑上。将已有的 JSON 或 Markdown 报告复制到报告文件夹，再将对应代码加入自选即可查看。</p>
       <p><button class="outline" id="folder">打开报告文件夹</button></p>
       <p>${hasSavedKey ? '<button class="outline" id="forgetKey">清除已保存的密钥</button>' : '尚未保存密钥。可在新建分析时选择由 Windows 加密保存。'}</p>
-      <p>TradingAgent 2.0 · 分析引擎 TradingAgents</p>`);
+      <p>TradingAgent · 分析引擎 TradingAgents</p>`);
     $('#folder').onclick = () => desktop.postMessage('reports');
     if ($('#forgetKey')) $('#forgetKey').onclick = () => desktop.postMessage('forget');
   };
@@ -1055,17 +1055,20 @@ async function boot() {
       return;
     }
     $('#create').disabled = false;
+    showPage('headlines');
     $('#modal').addEventListener('close',()=>{
       const key = $('#task input[name=apiKey]');
       if (key) key.value = '';
     });
   }
+  if (desktop) showPage('headlines');
   refresh();
   api('/api/tasks/current').then(task => {
     if (task?.status === 'running') followTask(task);
   }).catch(() => showTask(false,'暂时无法读取任务状态，请检查本地服务。'));
 }
-boot();
+if (desktop || guest) document.addEventListener('DOMContentLoaded',boot,{once:true});
+else boot();
 
 /* Bundled dependency: lightweight-charts@5.4.0 (unmodified standalone production build)
 TradingView Lightweight Charts™

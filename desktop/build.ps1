@@ -1,5 +1,8 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
+. "$PSScriptRoot\payload.ps1"
+$package = Get-Content package.json -Raw | ConvertFrom-Json
+$version = $package.version
 $cache = 'dist\cache'
 $build = 'dist\win-x64'
 $app = "$build\app"
@@ -28,25 +31,16 @@ if (Test-Path $build) {
 New-Item -ItemType Directory -Force "$app\public","$app\cli","$app\licenses" | Out-Null
 Copy-Item "$cache\lib\net462\Microsoft.Web.WebView2.*.dll","$cache\runtimes\win-x64\native\WebView2Loader.dll" $build
 Copy-Item "$cache\LICENSE.txt","$cache\NOTICE.txt","$cache\node-LICENSE.txt" "$app\licenses"
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /utf8output /target:winexe /platform:x64 /codepage:65001 /win32icon:dist\TradingAgent.ico "/out:$build\TradingAgent.exe" "/r:$build\Microsoft.Web.WebView2.Core.dll" "/r:$build\Microsoft.Web.WebView2.WinForms.dll" desktop\TradingAgent.cs
+'[assembly: System.Reflection.AssemblyVersion("' + $package.shellVersion + '.0")]' | Set-Content "$cache\version.cs"
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /utf8output /target:winexe /platform:x64 /codepage:65001 /win32icon:dist\TradingAgent.ico "/out:$build\TradingAgent.exe" "/r:$build\Microsoft.Web.WebView2.Core.dll" "/r:$build\Microsoft.Web.WebView2.WinForms.dll" desktop\TradingAgent.cs "$cache\version.cs"
 if ($LASTEXITCODE) { throw '启动器编译失败' }
-Copy-Item $node,server.mjs,stocks.mjs,watchlist.mjs,package.json,analysis.mjs,news.mjs,news-pdf.mjs,macro.mjs,market-live.mjs,calendar.mjs,public-data.mjs,desktop\main.mjs $app
-Copy-Item public\app.js,public\news.js,public\macro.js,public\style.css,public\tesla.svg,public\nvidia.svg,public\spacex.svg,public\spcx.png,desktop\logo.svg "$app\public"
-$html = (Get-Content public\index.html -Raw -Encoding utf8).Replace('TradingAgents','TradingAgent').Replace('<html lang="zh-CN">','<html lang="zh-CN" data-desktop>')
-$html | Set-Content "$app\public\index.html" -Encoding utf8NoBOM
+Copy-Item $node $app
+Copy-AppPayload $app
 Copy-Item "$cli\package.json","$cli\LICENSE" "$app\cli"
-function Copy-RuntimeFiles($source,$target) {
-    robocopy $source $target /E /R:1 /W:1 /XJ /NFL /NDL /NJH /NJS /NP /XD .bin .git /XF *.ts *.map .npmrc .env* .package-lock.json | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "复制失败 $source" }
-}
 Copy-RuntimeFiles "$cli\dist" "$app\cli\dist"
 Copy-RuntimeFiles "$cli\node_modules" "$app\cli\node_modules"
-$packages = (Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashtable).packages.Keys
-foreach ($pkg in $packages) {
-    if ($pkg -like 'node_modules/*') { Copy-RuntimeFiles $pkg "$app\$pkg" }
-}
 & "$app\node.exe" "$app\cli\dist\cli\main.js" --version
 if ($LASTEXITCODE) { throw '内置 CLI 自检失败' }
-makensis -V2 -INPUTCHARSET UTF8 desktop\setup.nsi
+makensis -V2 -INPUTCHARSET UTF8 "-DVERSION=$version" desktop\setup.nsi
 if ($LASTEXITCODE) { throw '生成安装包失败' }
-Get-Item dist\TradingAgent-Setup-2.0.0-x64.exe | Select-Object FullName,Length
+Get-Item "dist\TradingAgent-Setup-$version-x64.exe" | Select-Object FullName,Length

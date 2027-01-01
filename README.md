@@ -2,23 +2,44 @@
 
 ## TradingAgent 桌面版 · Windows x64
 
-将 `dist/TradingAgent-Setup-2.0.0-x64.exe` 单独发给朋友即可。不要转发项目目录、.env、报告目录或分享链接。安装包未做代码签名，Windows 可能提示未知发布者。请在可信来源核对文件后安装。
+将 `dist/TradingAgent-Setup-2.1.2-x64.exe` 单独发给朋友即可。不要转发项目目录、.env、报告目录或分享链接。安装包未做代码签名，Windows 可能提示未知发布者。请在可信来源核对文件后安装。
 
 1. 安装后双击桌面上的 **TradingAgent**。桌面版内置 Node.js 和 TradingAgents，使用系统的 Microsoft Edge WebView2 运行时。若系统缺失该组件，请按启动提示前往微软下载安装。
 2. 点击「新建分析」，填写美股代码、截止日期和自己的 DeepSeek API Key。获取数据和调用模型需要联网，模型费用由各自的 DeepSeek 账户支付。无需启动网页服务或公网分享。
 3. 可选「在本机记住密钥」，由 Windows 当前账户加密保存。若密钥有误或需要更换，在「使用说明」中清除后重新输入。请在分析结束后再关闭窗口，关闭窗口不会取消已提交的分析。
-4. 报告位于 `%LOCALAPPDATA%\TradingAgent\reports`。在「使用说明」里打开报告文件夹，复制旧的 JSON 或 Markdown 报告后将对应代码加入自选。网页版和桌面版本地报告独立保存。卸载时保留报告并移除已保存的密钥。
+4. 报告位于 `%LOCALAPPDATA%\TradingAgents\reports`。在「使用说明」里打开报告文件夹，复制旧的 JSON 或 Markdown 报告后将对应代码加入自选。网页版和桌面版本地报告独立保存。卸载时保留用户目录。转交电脑前请清除本机密钥，另行处理旧目录和明文配置。
 
 ### 开发者构建
 
 在 Windows x64 下使用 PowerShell 7 运行 `npm ci` 和 `npm run desktop`。当前构建使用 Node.js v24.18.0、全局 tradingagents 1.0.4、.NET Framework 的 csc、NSIS 3、Python Playwright 和 Chrome。脚本会下载并校验 WebView2 SDK 与 Node.js 许可文件。替换 `desktop/logo.svg` 再构建即可更新桌面、安装程序与窗口图标。
 
-## 网页版启动
+### 桌面更新与数据位置
 
-需要 Node.js 22 或更高版本。本机已经装好依赖，在项目目录执行 `npm start` 即可。首次复制到其他电脑时，先执行 `npm ci`。
+旧版 2.0 用户先退出程序，用完整安装包安装支持更新的新外壳。首次启动将旧 `%LOCALAPPDATA%\TradingAgent`、安装目录及其 `app` 中的既有数据复制到 `%LOCALAPPDATA%\TradingAgents`，保留原件，目标同名文件优先。成功后写入 `.migrated`。可用环境变量 `DATA_DIR` 指定独立的绝对目录。迁移后在新目录中操作。
+
+- `reports/` 保存研报，`data/watchlist.json` 保存自选，`data/news_briefs/` 保存新闻和 PDF，`logs/updater.log` 记录更新与回滚。
+- 桌面 DeepSeek 密钥由当前 Windows 用户的 DPAPI 加密到 `deepseek.bin`。已有 `.env` 中符合格式的 DeepSeek 密钥在没有已存密钥时导入一次。`.env` 和 FRED 的 `sources/fred.local` 是本机明文，请勿分享。
+- 在「全局设置 → 应用版本与更新」查看版本、复制路径或检查更新。高级输入框可覆盖清单地址，清空保存即可恢复内置地址。只使用自己信任的 HTTPS 源。仅本地测试允许 HTTP 127.0.0.1。SHA-256 能核对下载内容与清单是否一致，清单自身没有独立签名。
+- 若替换或新窗口启动失败，脚本恢复旧文件并重启。若日志提示回滚失败，保留 `app\.backup`，退出程序后先备份再手动恢复或用完整包修复。
+
+### 生成公开 Release
+
+将 `update-config.json` 的 `updateFeedUrl` 中 `OWNER/RELEASES_REPO` 换成独立的公开发布仓库，备用清单按顺序填入 `fallbackUrls`。首次分发前重新运行 `npm run desktop`。公开 ZIP 包含可读的 JS 源码。不要把私有项目、个人数据或令牌上传到发布仓库。
 
 ```powershell
-cd "C:\Users\31275\Desktop\c\vscodevibe\tradingagent"
+pwsh -NoProfile -File desktop/release.ps1 -Version 2.1.1 -Repo "OWNER/RELEASES_REPO" -Notes "优化行情刷新"
+```
+
+脚本会同步 package.json、package-lock.json 和内置更新源，不提交或发布。将 `dist/releases/latest.json` 和 `dist/releases/tradingagents-app-v2.1.1.zip` 放到标签 `v2.1.1` 的正式 Release，设为最新版本。改动外壳、Node 或内置 CLI 时提高 `shellVersion`，再运行 `npm run desktop`，把生成的完整安装包一同上传。清单的 `installerUrl` 默认指向该标签的下载页。
+
+验证时依次运行 `npm run typecheck`、`npm test`、`npm run desktop`。关闭桌面版后执行 `npm run verify:update`，使用隔离副本、一次性测试数据和本机 HTTP 源验证哈希拦截、占用回滚和重启升级。截图及日志保存在 `dist/update-check-*`。
+
+## 网页版启动
+
+需要 Node.js 22 或更高版本。首次克隆后在仓库根目录安装依赖并启动，之后执行 `npm start` 即可。
+
+```powershell
+npm ci
 npm start
 ```
 
@@ -26,9 +47,15 @@ npm start
 
 个股行情会联网查询 NAVER 和东方财富。添加自选、手动刷新、查看历史版本均不调用模型。点击「开始分析」「立即生成 AI 深度投研」或「更新 AI 研报」会启动 CLI，可能消耗模型额度。前端无需构建。`npm test` 使用离线测试进程和临时报告目录，不读取真实密钥。
 
+### 协作修改界面和功能
+
+从最新的 `main` 创建自己的分支，例如 `git switch -c feat/news-layout`。页面结构、样式和交互分别在 `public/index.html`、`public/style.css` 和 `public/app.js`，晨报界面在 `public/news.js`，接口入口在 `server.mjs`。本地预览界面可以直接使用网页版，公开晨报自动读取需要桌面版。
+
+提交前运行 `npm run typecheck` 和 `npm test`，用 `git status` 确认只包含预期改动。将分支推到私有仓库，向 `main` 提交 Pull Request，附上改动说明、验证结果和界面截图。截图用测试数据。软件发布与晨报上传由维护者操作。
+
 ## 配置 DeepSeek 并测试 TSLA
 
-1. 在项目根目录打开 `.env`。若从其他电脑复制项目且文件不存在，先复制 `.env.example` 为 `.env`。只在本机编辑，勿把密钥粘贴到对话、命令行参数或报告里。
+1. 网页版默认使用 `%LOCALAPPDATA%\TradingAgents-Web`（其他平台为 `~/.config/TradingAgents-Web`）。首次启动自动复制项目旧数据。在用户数据目录打开 `.env`。`DATA_DIR` 优先，开发时可用 `npm start -- --project-data` 显式使用项目目录。若从其他电脑复制项目且文件不存在，先复制 `.env.example` 为 `.env`。只在本机编辑，勿把密钥粘贴到对话、命令行参数或报告里。
 2. 在 `DEEPSEEK_API_KEY=` 后填写 [DeepSeek API Key](https://platform.deepseek.com/api_keys)。此项必填。可选的 `TAURIC_API_KEY=` 可留空。看板会直接获取公开数据，填写 [Tauric Key](https://tauric.ai/signup) 后 CLI 还可查询其他资料。
 3. 保存文件。服务每次提交任务时重新读取配置，无需重启。在看板点击「新建分析」，输入 `TSLA`，选择截止日期，然后点「开始分析」。无需在网页输入密钥。默认模型为 `deepseek/deepseek-flash`。
 4. 看板显示实际运行阶段和已用时间，刷新页面后能继续查看进行中的任务。成功后会自动打开新报告。同一天重复分析使用不同文件名。截止日通过提示词传给模型，历史回溯需自行核对数据的实际日期和引用。
@@ -47,7 +74,7 @@ Invoke-RestMethod "http://127.0.0.1:8767/api/tasks/current"
 
 看板在 Windows 上使用 npm 命令对应的 Node 入口，不经 shell。调用参数为 `--model deepseek/deepseek-flash --limit question.time=15m -p "<标的与截止日期等要求>" --json`。直接运行独立 CLI 时，项目的 `.env` 不会由看板代为加载。可参考[模型配置](https://github.com/TauricResearch/TradingAgents/blob/v1.0.4/docs/models.md)和[非交互运行](https://github.com/TauricResearch/TradingAgents/blob/v1.0.4/docs/usage.md)。
 
-看板关闭 CLI 的 Tauric 会话同步，使用独立的本地 CLI 目录 `~/.tauric/tradingagents-dashboard/`。CLI 自身可能保存会话记录。看板将最终回答、来源、公开数据快照、解析出的章节和报告元数据写入 `reports/`。回答标题不符合预期时可查看完整回答。CLI 达到上限、异常退出或没有最终回答时，不写入不完整报告。
+看板关闭 CLI 的 Tauric 会话同步，使用独立的本地 CLI 目录 用户数据目录下的 `.tauric/tradingagents-dashboard/`。CLI 自身可能保存会话记录。看板将最终回答、来源、公开数据快照、解析出的章节和报告元数据写入 `reports/`。回答标题不符合预期时可查看完整回答。CLI 达到上限、异常退出或没有最终回答时，不写入不完整报告。
 
 ## 公开数据与阅读方法
 
@@ -61,7 +88,7 @@ Invoke-RestMethod "http://127.0.0.1:8767/api/tasks/current"
 
 ## 添加报告
 
-将 UTF-8 文件放在 `reports/` 直属目录。首次加载时从有效、非模拟报告提取代码到 `reports/data/watchlist.json`。之后在自选股中输入代码并按回车或点 +，已加入的代码可用顶栏刷新。手机上点左上角菜单打开自选。移出自选会同步更新财报日历和新闻过滤，保留原文件。重新加入后可在「历史版本」切换。
+将 UTF-8 文件放在 `reports/` 直属目录。首次加载时从有效、非模拟报告提取代码到 `data/watchlist.json`。之后在自选股中输入代码并按回车或点 +，已加入的代码可用顶栏刷新。手机上点左上角菜单打开自选。移出自选会同步更新财报日历和新闻过滤，保留原文件。重新加入后可在「历史版本」切换。
 
 个股投研在前台时每 20 秒检查价格和分时，休市每 5 分钟检查，切换模块或隐藏标签页时暂停。普通日线缓存 20 分钟，最新报价更新图表末点。盘前盘后显示对应时段的价格与涨跌幅，休市显示最后可得成交及其时段。免费源可能延迟，时间以行情源返回的美东成交时间为准。研报正文、引用和原文保留生成时的快照。
 
@@ -121,10 +148,18 @@ Tesla、NVIDIA 和 SpaceX 侧栏图标来自 [Simple Icons](https://github.com/s
 
 升级后运行 `npm ci` 并重启服务，在扩展页重新加载同步助手。插件按研报日期归档。可直接获取的 PDF 附件按原始字节保存，独立画布和普通回复分别按页面打印样式或正文生成 PDF。打印需要本机 Chrome 或 Edge，使用隔离的无头浏览器，不加载原网页脚本和外部资源。PDF 与每个版本的 JSON 同名保存，仅在本地处理。
 
-新闻模块复用现有 DeepSeek Flash 配置，调用 JSON 接口拆解正文、引用和本机自选代码。归档位于 `reports/news_briefs/`，Windows 桌面端位于 `%LOCALAPPDATA%\TradingAgent\reports\news_briefs\`。原文、来源和结构化结果按日期保留各版本，均为本机明文文件。只向可信的本机页面和扩展开放使用环境。访客分享不提供新闻服务。
+新闻模块复用现有 DeepSeek Flash 配置，调用 JSON 接口拆解正文、引用和本机自选代码。归档位于 `data/news_briefs/`，Windows 桌面端位于 `%LOCALAPPDATA%\TradingAgents\data\news_briefs\`。原文、来源和结构化结果按日期保留各版本，均为本机明文文件。只向可信的本机页面和扩展开放使用环境。运行 `npm run share` 新建分享后，持有完整链接的访客默认进入最新日期的晨报页，可查看摘要和全部情报条目并按类别筛选。刷新可见后续更新。最新版本未就绪时显示空状态。访客无法读取历史版本、原文、PDF、引用来源和分享者的完整自选清单。默认读取 Windows 桌面端归档，设置 DATA_DIR 时读取该目录下的 `data/news_briefs/`。运行 `npm run unshare` 结束分享，重新启动会生成新邀请码。
 
 - `GET /api/news/health` 返回服务状态与版本。
 - `POST /api/news/import` 接收 JSON，包含 `source`、`pageUrl`、`capturedAt`、`reportDate`、`rawMarkdown`、`citations`（每项包含 `title`、`url`）。扩展同步还会发送 `pdf` 对象，`kind` 可选 `original`（`content` 为 Base64）、`canvas`（`content` 为 HTML）、`text`（使用同步正文）。默认返回完整结果。加 `?async=1` 则先保存原文，返回 202 和 `id`，通过 `GET /api/news/status?id=...` 获取进度和条数。
 - `GET /api/news/dates` 按日期降序返回列表，`?sync=1` 另含最后一次导入的日期、时间及处理状态。
 - `GET /api/news/latest` 返回最近报告日期的最新版本，`GET /api/news/by-date?date=YYYY-MM-DD` 返回指定日期的最新版本。
 - `DELETE /api/news/by-date?date=YYYY-MM-DD` 删除指定日期的所有版本。
+
+### 桌面端公开晨报
+
+Windows 版启动时免登录读取 GitHub Releases 的 `daily-brief` 预发布附件。公开页默认展示最新一期，打开期间每五分钟检查更新，离线时显示上次成功读取的日期和缓存标识。「本机研报」供读者导入和管理自己的内容。
+
+发布电脑在用户数据根目录（默认 `%LOCALAPPDATA%\TradingAgents`）放置空文件 `publish-brief.enabled`，通过本机 Git 凭据管理器使用对发布仓库有写权限的账号。退出应用并移除此文件即可关闭自动发布。安装包不携带该文件。手动导入和同步助手均在结构化成功后发布，仅上传最新日期最新版本的摘要、重点关注、情报条目、日期和导入时间。原文、附件、来源及自选清单留在本机。公开数据可被任何人下载转发。删除本地归档不会撤回已公开的内容。
+
+发布失败时保留待发布版本标识，应用运行中每分钟重试，重新启动也会尝试。看到「已发布」后即可关机。软件更新使用独立正式版本。

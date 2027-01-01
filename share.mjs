@@ -4,6 +4,8 @@ import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
 import {dashboard} from './server.mjs';
 import {guestSessions} from './guests.mjs';
+import {join} from 'node:path';
+import {dataDir} from './paths.mjs';
 
 const output = fileURLToPath(new URL('分享链接.txt',import.meta.url));
 if (process.argv.includes('--stop')) {
@@ -16,7 +18,9 @@ if (existsSync(output)) {
   process.exit(1);
 }
 const guests = guestSessions();
-const server = dashboard(null,{guests});
+const sharedNewsDir = join(process.env.DATA_DIR || !process.env.LOCALAPPDATA
+  ? dataDir : join(process.env.LOCALAPPDATA,'TradingAgents'), 'data','news_briefs');
+const server = dashboard(null,{guests,sharedNewsDir});
 let tunnel, link, stopped = false;
 function ownsLink() {
   return link && existsSync(output) && readFileSync(output,'utf8').trim()===link;
@@ -67,6 +71,7 @@ server.listen(0,'127.0.0.1',()=>{
     clearTimeout(startup);
     const rotated = !!link;
     link = guests.publish(origin);
+    if (!rotated) console.log('持有完整链接的访客可只读查看最新一期晨报和情报流，后续更新也会公开给他们。');
     writeFileSync(output,link+'\n',{flag:rotated?'w':'wx',mode:0o600});
     if (rotated) return console.log('临时域名已变更，请重新复制“分享链接.txt”。');
     console.log('访客服务已启动，请复制“分享链接.txt”中的完整链接给朋友。按 Ctrl+C 或运行 npm run unshare 停止。');

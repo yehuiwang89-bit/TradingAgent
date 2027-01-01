@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { dataDir } from './paths.mjs';
 import { randomUUID } from 'node:crypto';
 import { analyzeMacro, AnalysisError } from './analysis.mjs';
 import { loadCalendar, calendarWindow } from './calendar.mjs';
@@ -301,7 +301,7 @@ export function parseTone(answer, indicators) {
 export function macroService(reportDir, options, readSymbols) {
   const dir = join(reportDir,'.cache','macro');
   // Keep the secret out of report backups, cached payloads and the installer.
-  const config = options?.macroConfig ?? join(process.env.LOCALAPPDATA || join(homedir(),'.config'),'TradingAgent','sources');
+  const config = options?.macroConfig ?? join(dataDir,'sources');
   const request = options?.macroFetch ?? fetch;
   const pending = new Map();
   const single = (name,work)=>{

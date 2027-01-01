@@ -9,6 +9,7 @@
   <script src="/app.js" defer></script>
   <script src="/macro.js" defer></script>
   <script src="/news.js" defer></script>
+  <script src="/updates.js" defer></script>
 </head>
 <body>
   <!-- Offline SVG marks: Simple Icons (Apple, IBM, Anthropic, AMD), gilbarbara/logos
@@ -43,6 +44,7 @@
   <button class="icon mobile" id="menu" aria-label="打开自选股" data-icon="menu"></button>
   <strong class="brand">TradingAgents</strong><span class="subtitle">投研看板</span>
   <span class="grow"></span>
+  <button id="updateBadge" hidden></button>
   <span class="status"><i></i>本地运行</span>
   <div class="toolbar row" role="group" aria-label="报告工具栏">
     <div class="actions row">
@@ -123,7 +125,9 @@
   </section>
 </div>
 <div class="page" id="headlines" role="main" aria-label="情报新闻" hidden>
-  <div class="news-head"><h1>情报新闻</h1><small id="newsTime" role="status"></small></div>
+  <div class="news-head"><h1>情报新闻</h1><small id="newsTime" role="status"></small>
+    <button id="newsSource" class="outline" hidden>本机研报</button>
+  </div>
   <section class="panel">
     <div class="news-row">
       <h2 data-icon="sun">每日晨报</h2><span class="badge" id="newsMood" hidden></span>
@@ -163,6 +167,22 @@
     <p id="fredHelp">未填写时自动使用 FRED 公开通道，填写免费 Key 后可解锁完整官方发布日程。</p>
     <small id="fredStatus" role="status"></small>
   </section>
+  <section class="panel" id="updates" hidden>
+    <h2 data-icon="download">应用版本与更新<span id="versionInfo"></span></h2>
+    <div class="preferences"><code id="dataPath"></code><button class="outline" id="copyPath">复制路径</button></div>
+    <div class="preferences"><button class="outline" id="checkUpdate">检查更新</button>
+      <small id="updateStatus" role="status"></small></div>
+    <div id="releaseInfo" hidden>
+      <ul id="updateNotes"></ul>
+      <button class="primary" id="applyUpdate">立即本地更新并重启</button>
+      <a id="installer" target="_blank" rel="noopener noreferrer" hidden>下载完整安装包 ↗</a>
+    </div>
+    <details><summary>自定义更新源地址（高级）</summary>
+      <form id="feedForm"><label>仅使用可信的公开清单，留空恢复默认地址
+        <input id="feed" type="url" maxlength="2048" placeholder="https://…/latest.json" spellcheck="false" autocomplete="off"></label>
+        <button class="outline">保存更新源</button></form>
+    </details>
+  </section>
   <section class="panel" id="syncSettings">
     <h2 data-icon="news">本地同步服务地址</h2>
     <div class="preferences"><code id="newsOrigin"></code><button class="outline" id="copyOrigin">复制地址</button></div>
@@ -175,6 +195,7 @@
     </div>
   </section>
 </div>
+<div id="updateToast" role="status" hidden></div>
 <dialog id="modal" aria-labelledby="modalTitle">
   <div class="row"><h2 id="modalTitle"></h2><span class="grow"></span><button class="icon" data-icon="close" aria-label="关闭" id="dismiss"></button></div>
   <div id="body"></div>
